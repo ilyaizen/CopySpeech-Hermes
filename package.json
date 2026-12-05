@@ -1,0 +1,16 @@
+{
+  "name": "copyspeech-hermes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": "github:ilyaizen/copyspeech-hermes",
+  "scripts": {
+    "build": "bun build.mjs",
+    "check": "bun build.mjs --check",
+    "test": "node plugin.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}
