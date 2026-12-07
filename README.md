@@ -1,4 +1,4 @@
-# CopySpeech for Hermes Desktop
+# CopySpeech-Hermes
 
 Reads each new completed assistant reply aloud through the running CopySpeech app, and gives you playback controls: a play button on every reply, a Read aloud pill on any text you select inside a reply, and a playback bar above the chat input.
 
@@ -73,7 +73,7 @@ Requirements:
 Clone this repo, then create a junction so the app loads the repo file in place. Set `-Target` to the folder where you cloned it:
 
 ```
-New-Item -ItemType Junction -Path "$env:LOCALAPPDATA\hermes\desktop-plugins\copyspeech-hermes" -Target "C:\path\to\copyspeech-hermes"
+New-Item -ItemType Junction -Path "$env:LOCALAPPDATA\hermes\desktop-plugins\copyspeech-hermes" -Target "C:\path\to\CopySpeech-Hermes"
 ```
 
 The junction folder must stay named `copyspeech-hermes`. That name is the plugin id (`src/constants.js`).
