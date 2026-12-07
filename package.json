@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "repository": "github:ilyaizen/copyspeech-hermes",
+  "repository": "github:ilyaizen/CopySpeech-Hermes",
   "scripts": {
     "build": "bun build.mjs",
     "check": "bun build.mjs --check",
