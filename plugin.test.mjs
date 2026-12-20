@@ -11,6 +11,8 @@ import "./test/follow.test.mjs";
 import "./test/ui.test.mjs";
 import "./test/caption-regressions.test.mjs";
 import "./test/stop-and-focus.test.mjs";
+import "./test/thoughts.test.mjs";
+import "./test/perf.test.mjs";
 
 let passed = 0;
 for (const { name, fn } of cases) {

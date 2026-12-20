@@ -52,9 +52,11 @@ export function prepareSpeech(text, settings) {
   return excerptSpeech(speech, settings.excerptMode, settings.excerptTop, settings.excerptBottom);
 }
 
-// Message reads and auto-read follow the excerpt settings. A selection is the user's own pick, so it reads in full.
+// A selection is the user's own pick, so it reads in full. A thought read is
+// also the user's pick, and its excerpt or section skips belong to replies, so
+// it reads the whole thought.
 export function speechForRead(source, text, settings) {
-  if (source === "selection") return text;
+  if (source === "selection" || source === "thought") return text;
   return prepareSpeech(text, settings);
 }
 

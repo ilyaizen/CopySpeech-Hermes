@@ -81,7 +81,7 @@ export function SettingsPage({ storage, settings }) {
         onChange: (on) => update({ follow: on })
       }),
       jsx(ToggleRow, {
-        label: "Show play buttons on replies",
+        label: "Show play buttons on replies and thoughts",
         checked: s.messageButtons,
         onChange: (on) => update({ messageButtons: on })
       }),

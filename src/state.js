@@ -4,9 +4,9 @@
 export const playback = {
   // Id of the live reading, or null. Every control sends it.
   requestId: null,
-  // Which surface started the live reading: "auto", "message", or "selection".
+  // Which surface started the live reading: "auto", "message", "thought", or "selection".
   source: null,
-  // The reply a message read belongs to, or null.
+  // The reply or thought disclosure a message or thought read belongs to, or null.
   root: null,
   // The cloned range a selection read covers, or null.
   range: null,

@@ -1,10 +1,14 @@
 # CopySpeech-Hermes
 
-Reads each new completed assistant reply aloud through the running CopySpeech app, and gives you playback controls: a play button on every reply, a Read aloud pill on any text you select inside a reply, and a playback bar above the chat input.
+Reads each new completed assistant reply aloud through the running CopySpeech app, and gives you playback controls: a play button on every reply, a play icon on every Thought block, a Read aloud pill on any text you select inside a reply, and a playback bar above the chat input.
 
 ## Play a reply
 
 Hover a reply and click the speaker button in its action row, beside Copy and Read aloud. While CopySpeech reads that reply, the button shows a stop square and clicking it stops the reading. The button reads the reply's rendered text; code blocks and reasoning are not read.
+
+## Play a thought
+
+Every Thought block has a small play icon in its header, beside the Thought label and timestamp. Click it and CopySpeech reads the thought aloud. If the Thought is collapsed, the click expands it first, so captions and follow have the reasoning text to work with. A thought read reads the whole thought, skips fenced code blocks, and ignores the reply excerpt and section skip settings. While it plays, the icon shows a stop square and clicking it stops the reading.
 
 ## Read aloud on selection
 
@@ -32,7 +36,7 @@ Settings → Plugins → CopySpeech.
 - **Highlight spoken words** – on by default. Highlights the word CopySpeech speaks inside the reply. Works for automatic reads, play-button reads, and selection reads.
   - **Glide between words** – off by default. Shown only with highlight on. Moves one pill from word to word instead of switching the highlight.
 - **Follow playback** – off by default. Scrolls the reply to keep the spoken word in view. Works with highlights off.
-- **Show play buttons on replies** – on by default.
+- **Show play buttons on replies and thoughts** – on by default.
 - **Read aloud on selection** – on by default.
 
 Changes apply only when you press **Save**. The page shows **Unsaved changes** with Save and Cancel until then. Cancel discards unsaved edits. Replies keep using the saved values until you Save.
@@ -48,9 +52,9 @@ Palette command `CopySpeech: Toggle auto-read` saves at once and changes only th
 - Reads CopySpeech's `GET /status` every 120 ms while a plugin-started reading plays, for highlights, follow, or the bar. With highlights and follow off, it still polls so the bar retires when the reading ends, but paints nothing. With no reading, it sends no status requests.
 - Paints with the CSS Custom Highlight API (`::highlight(copyspeech-word)`). No Hermes source or bundle is patched. Without that API, plain highlights paint nothing; glide and follow still work.
 - With glide on, a fixed white `mix-blend-mode: difference` pill moves between words in one rAF loop. It follows scroll, clips to every ancestor whose overflow hides or scrolls content and to the viewport, and hides when its word scrolls out of view.
-- A play-button read paints inside that reply. A selection read paints inside the former selection. An automatic read paints inside the reply whose words matched first, and keeps that reply when a newer reply streams during the reading.
+- A play-button read paints inside that reply. A selection read paints inside the former selection. A Thought read paints inside that Thought's reasoning body. An automatic read paints inside the reply whose words matched first, and keeps that reply when a newer reply streams during the reading.
 - A word whose text changed in place (a Markdown re-render) drops its highlight and aligns again on the next poll. The plugin does not throw on it.
-- Finds the reply's text in the assistant message, skipping reasoning blocks and code blocks.
+- Finds the reply's text in the assistant message, skipping reasoning blocks and code blocks. A Thought read aligns against the expanded reasoning body instead, skipping its code blocks.
 - Ends when CopySpeech reports the reading inactive twice after a live report. A live report keeps the run going even when its words do not match. Sixty seconds with no report from CopySpeech also ends it. Clears on stop or on disable.
 
 ## Follow playback

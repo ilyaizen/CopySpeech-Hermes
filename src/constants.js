@@ -61,4 +61,11 @@ export const MESSAGE_ROOT_SELECTOR =
 export const MESSAGE_BODY_SELECTOR = ".aui-md";
 export const MESSAGE_ACTIONS_SELECTOR = ".aui-message-actions-desktop";
 export const PLAY_BUTTON_FLAG = "data-copyspeech-play";
+// A Thought block: the disclosure row holds the header toggle, and the body
+// mounts only while the block is expanded.
+export const THOUGHT_SELECTOR = '[data-slot="aui_thinking-disclosure"]';
+export const THOUGHT_ROW_SELECTOR = '[data-slot="disclosure-row"]';
+export const THOUGHT_TOGGLE_SELECTOR = '[data-slot="disclosure-row-toggle"]';
+export const THOUGHT_BODY_SELECTOR = '[data-slot="aui_thinking-body"]';
+export const THOUGHT_BUTTON_FLAG = "data-copyspeech-thought-play";
 export const UI_STYLE_ID = "copyspeech-hermes-ui";

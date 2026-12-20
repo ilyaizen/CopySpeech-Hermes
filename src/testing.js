@@ -21,10 +21,10 @@ export { normalizeSettings, clampCount, pendingEdits, draftView, applyEdit } fro
 export { barStateFor } from "./ui/bar.js";
 export { wordTokens, captionWords, activeWordIndex, alignDetail } from "./captions/words.js";
 export { measureWord } from "./captions/geometry.js";
-export { tokensFromRange, tokenRange, tokenLive } from "./captions/dom.js";
+export { tokensFromRange, tokenRange, tokenLive, thoughtTokens } from "./captions/dom.js";
 export { createGlidePill, livePillEnv } from "./captions/glide-pill.js";
 export { pollPlan, startRun, stopCaptions } from "./captions/run.js";
-export { makeMessageButton } from "./ui/message-buttons.js";
+export { makeMessageButton, makeThoughtButton } from "./ui/message-buttons.js";
 export { selectionInsideReply } from "./ui/selection.js";
 export { rememberPlayback as playbackRemember, stopReadingNow, hooks };
 

@@ -91,6 +91,7 @@ export default {
           }
           const requestId = nextRequestId();
           const selection = plan.source === "selection";
+          const thought = plan.source === "thought";
           const speech = speechForRead(plan.source, plan.speech, readSettings(storage));
           if (speech === "") {
             host.notify({
@@ -107,7 +108,7 @@ export default {
           );
           const target = selection
             ? { kind: "selection", range: plan.range ?? null, speechNorms: wordNorms(speech) }
-            : { kind: "message", root: plan.root ?? null };
+            : { kind: thought ? "thought" : "message", root: plan.root ?? null };
           startRun(ctx, () => readSettings(storage), focusedSession(), target, requestId);
           const controller = new AbortController();
           playback.speakAbort = controller;

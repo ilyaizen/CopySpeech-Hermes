@@ -21,6 +21,12 @@ const UI_STYLE = [
   "@media (hover:hover){.csh-msg-play:hover{background:color-mix(in oklab, var(--ui-text-tertiary) 12%, transparent);color:var(--ui-text-secondary)}}",
   ".csh-msg-play:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}",
   ".csh-msg-play svg{width:15px;height:15px;display:block}",
+  /* The Thought play icon sits in the disclosure row beside the header label
+     and timestamp. It inherits the scaffold row's colour and fade. */
+  ".csh-thought-play{width:22px;height:22px;border:none;border-radius:5px;background:transparent;padding:3px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 auto;cursor:pointer;color:inherit}",
+  "@media (hover:hover){.csh-thought-play:hover{background:color-mix(in oklab, var(--ui-text-tertiary) 12%, transparent);color:var(--ui-text-secondary)}}",
+  ".csh-thought-play:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}",
+  ".csh-thought-play svg{width:14px;height:14px;display:block}",
   ".csh-tooltip{position:fixed;z-index:2147483002;pointer-events:none;max-width:min(24rem, calc(100vw - 24px));border-radius:4px;background:var(--foreground);color:var(--background);padding:4px 8px;font-family:inherit;font-size:0.6875rem;font-weight:500;line-height:1.4;overflow-wrap:anywhere;white-space:normal}",
   /* The playback bar sits in the composer's top slot, left-aligned above the
      input. The composer ring draws its outline, so the bar has no border. */

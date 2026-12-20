@@ -2,6 +2,7 @@ import {
   focusedSession,
   recentReplyRoots,
   rootTokens,
+  thoughtTokens,
   tokenLive,
   tokenRange,
   tokensFromRange
@@ -176,6 +177,7 @@ function alignWords(run, words) {
   if (target.kind === "selection") {
     return alignTokens(run, words, tokensFromRange(target.range, target.speechNorms));
   }
+  if (target.kind === "thought") return alignTokens(run, words, thoughtTokens(target.root));
   if (target.kind === "message") return alignTokens(run, words, rootTokens(target.root, true));
   if (run.root !== null && run.root.isConnected) {
     const pinned = alignTokens(run, words, rootTokens(run.root, true));
@@ -335,7 +337,8 @@ function pollCaptions(run) {
 
 // Start one caption run. Captions and follow share the status poll; a new reading
 // replaces the run. A target names what the run paints against: `latest` (auto
-// read, pinned on its first match), `message` (a play-button read), or `selection`
+// read, pinned on its first match), `message` (a play-button read), `thought`
+// (a Thought play-button read, painting inside the reasoning body), or `selection`
 // (a cloned range). Every plugin-started reading passes a request id, so its run is
 // controlled: it keeps polling with paint off, because the same poll drives the
 // bar's pause state and retires the bar when the reading ends.

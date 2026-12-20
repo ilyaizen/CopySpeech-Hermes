@@ -78,6 +78,8 @@ export const {
   playbackRequestIdNow,
   clearPlayback,
   makeMessageButton,
+  makeThoughtButton,
+  thoughtTokens,
   selectionInsideReply,
   playbackRemember,
   stopReadingNow,

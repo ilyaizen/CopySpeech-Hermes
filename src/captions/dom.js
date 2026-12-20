@@ -1,6 +1,11 @@
 import { host } from "@hermes/plugin-sdk";
 import { normalizeWord, wordTokens } from "./words.js";
-import { MESSAGE_BODY_SELECTOR, MESSAGE_ROOT_SELECTOR, REASONING_SELECTOR } from "../constants.js";
+import {
+  MESSAGE_BODY_SELECTOR,
+  MESSAGE_ROOT_SELECTOR,
+  REASONING_SELECTOR,
+  THOUGHT_BODY_SELECTOR
+} from "../constants.js";
 
 // Document lookups for captions and reads: the reply roots, the rendered word
 // tokens, and the ranges a token paints.
@@ -150,6 +155,47 @@ export function rootTokens(root, skipCode) {
       }
       for (const token of wordTokens(node.nodeValue ?? "")) tokens.push({ ...token, node: node });
     }
+  }
+  return tokens;
+}
+
+// Text nodes of an expanded thought body, minus code blocks, in document order.
+// The body mounts only while the disclosure is open, so a closed thought has none.
+export function thoughtTextNodes(disclosure) {
+  const nodes = [];
+  if (disclosure === undefined || disclosure === null) return nodes;
+  const body = disclosure.querySelector(THOUGHT_BODY_SELECTOR);
+  if (body === null) return nodes;
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (node.parentElement !== null && node.parentElement.closest("pre") !== null) continue;
+    nodes.push(node);
+  }
+  return nodes;
+}
+
+const THOUGHT_BLOCK_SELECTOR = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+
+// A thought's raw text, separated at block boundaries, or "" while closed.
+export function thoughtText(disclosure) {
+  const parts = [];
+  let lastBlock = null;
+  for (const node of thoughtTextNodes(disclosure)) {
+    const block =
+      node.parentElement === null ? null : node.parentElement.closest(THOUGHT_BLOCK_SELECTOR);
+    if (parts.length > 0 && block !== lastBlock) parts.push("\n\n");
+    parts.push(node.nodeValue ?? "");
+    lastBlock = block;
+  }
+  return parts.join("");
+}
+
+// Word tokens of a thought body. Unlike rootTokens, reasoning is the target, so
+// nothing is skipped for being inside a reasoning block.
+export function thoughtTokens(disclosure) {
+  const tokens = [];
+  for (const node of thoughtTextNodes(disclosure)) {
+    for (const token of wordTokens(node.nodeValue ?? "")) tokens.push({ ...token, node: node });
   }
   return tokens;
 }

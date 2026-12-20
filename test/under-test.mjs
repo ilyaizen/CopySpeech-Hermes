@@ -80,6 +80,11 @@ var MESSAGE_ROOT_SELECTOR = '[data-slot="aui_assistant-message-root"][data-role=
 var MESSAGE_BODY_SELECTOR = ".aui-md";
 var MESSAGE_ACTIONS_SELECTOR = ".aui-message-actions-desktop";
 var PLAY_BUTTON_FLAG = "data-copyspeech-play";
+var THOUGHT_SELECTOR = '[data-slot="aui_thinking-disclosure"]';
+var THOUGHT_ROW_SELECTOR = '[data-slot="disclosure-row"]';
+var THOUGHT_TOGGLE_SELECTOR = '[data-slot="disclosure-row-toggle"]';
+var THOUGHT_BODY_SELECTOR = '[data-slot="aui_thinking-body"]';
+var THOUGHT_BUTTON_FLAG = "data-copyspeech-thought-play";
 var UI_STYLE_ID = "copyspeech-hermes-ui";
 
 // src/captions/words.js
@@ -300,6 +305,44 @@ function rootTokens(root, skipCode) {
       for (const token of wordTokens(node.nodeValue ?? ""))
         tokens.push({ ...token, node });
     }
+  }
+  return tokens;
+}
+function thoughtTextNodes(disclosure) {
+  const nodes = [];
+  if (disclosure === undefined || disclosure === null)
+    return nodes;
+  const body = disclosure.querySelector(THOUGHT_BODY_SELECTOR);
+  if (body === null)
+    return nodes;
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode();node !== null; node = walker.nextNode()) {
+    if (node.parentElement !== null && node.parentElement.closest("pre") !== null)
+      continue;
+    nodes.push(node);
+  }
+  return nodes;
+}
+var THOUGHT_BLOCK_SELECTOR = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+function thoughtText(disclosure) {
+  const parts = [];
+  let lastBlock = null;
+  for (const node of thoughtTextNodes(disclosure)) {
+    const block = node.parentElement === null ? null : node.parentElement.closest(THOUGHT_BLOCK_SELECTOR);
+    if (parts.length > 0 && block !== lastBlock)
+      parts.push(`
+
+`);
+    parts.push(node.nodeValue ?? "");
+    lastBlock = block;
+  }
+  return parts.join("");
+}
+function thoughtTokens(disclosure) {
+  const tokens = [];
+  for (const node of thoughtTextNodes(disclosure)) {
+    for (const token of wordTokens(node.nodeValue ?? ""))
+      tokens.push({ ...token, node });
   }
   return tokens;
 }
@@ -890,6 +933,8 @@ function alignWords(run, words) {
   if (target.kind === "selection") {
     return alignTokens(run, words, tokensFromRange(target.range, target.speechNorms));
   }
+  if (target.kind === "thought")
+    return alignTokens(run, words, thoughtTokens(target.root));
   if (target.kind === "message")
     return alignTokens(run, words, rootTokens(target.root, true));
   if (run.root !== null && run.root.isConnected) {
@@ -1243,7 +1288,7 @@ function prepareSpeech(text, settings) {
   return excerptSpeech(speech, settings.excerptMode, settings.excerptTop, settings.excerptBottom);
 }
 function speechForRead(source, text, settings) {
-  if (source === "selection")
+  if (source === "selection" || source === "thought")
     return text;
   return prepareSpeech(text, settings);
 }
@@ -1486,7 +1531,6 @@ function showMessageTooltip(button) {
   }, 200);
 }
 var buttonsObserver = null;
-var scanQueued = false;
 function spokenTextFromRoot(root) {
   const parts = [];
   for (const body of root.querySelectorAll(MESSAGE_BODY_SELECTOR)) {
@@ -1504,22 +1548,7 @@ function spokenTextFromRoot(root) {
   }
   return toSpeech(parts.join(""));
 }
-function makeMessageButton(root) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "csh-msg-play";
-  button.setAttribute(PLAY_BUTTON_FLAG, "");
-  const sync = () => {
-    const active = playback.source === "message" && playback.root === root;
-    const label = active ? "Stop CopySpeech reading" : "Read aloud with CopySpeech";
-    button.setAttribute("aria-label", label);
-    button.setAttribute("aria-pressed", active ? "true" : "false");
-    if (messageTooltip !== null && messageTooltip.button === button) {
-      messageTooltip.el.textContent = label;
-    }
-    button.dataset.active = active ? "true" : "false";
-    button.replaceChildren(svgGlyph(active ? ICON_STOP_MESSAGE : ICON_SPEAKER, 15));
-  };
+function attachTooltip(button) {
   button.addEventListener("pointerenter", () => showMessageTooltip(button));
   button.addEventListener("pointerleave", () => {
     if (!button.matches(":focus-visible"))
@@ -1534,6 +1563,26 @@ function makeMessageButton(root) {
     if (event.key === "Escape")
       hideMessageTooltip();
   });
+}
+function relabelButton(button, label) {
+  button.setAttribute("aria-label", label);
+  if (messageTooltip !== null && messageTooltip.button === button) {
+    messageTooltip.el.textContent = label;
+  }
+}
+function makeMessageButton(root) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "csh-msg-play";
+  button.setAttribute(PLAY_BUTTON_FLAG, "");
+  const sync = () => {
+    const active = playback.source === "message" && playback.root === root;
+    relabelButton(button, active ? "Stop CopySpeech reading" : "Read aloud with CopySpeech");
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.dataset.active = active ? "true" : "false";
+    button.replaceChildren(svgGlyph(active ? ICON_STOP_MESSAGE : ICON_SPEAKER, 15));
+  };
+  attachTooltip(button);
   button.addEventListener("click", () => {
     if (playback.source === "message" && playback.root === root) {
       stopReadingNow();
@@ -1552,7 +1601,77 @@ function makeMessageButton(root) {
   sync();
   return button;
 }
-function scanMessageRows() {
+var THOUGHT_OPEN_RETRIES = 40;
+var THOUGHT_OPEN_DELAY_MS = 50;
+function thoughtSpeech(disclosure) {
+  return toSpeech(thoughtText(disclosure));
+}
+function readThought(disclosure) {
+  const toggle = disclosure.querySelector(THOUGHT_TOGGLE_SELECTOR);
+  if (toggle !== null && toggle.getAttribute("aria-expanded") === "false")
+    toggle.click();
+  let tries = 0;
+  const attempt = () => {
+    if (hooks.beginRead === null || !disclosure.isConnected)
+      return;
+    const speech = thoughtSpeech(disclosure);
+    if (speech === "") {
+      if (tries < THOUGHT_OPEN_RETRIES) {
+        tries += 1;
+        window.setTimeout(attempt, THOUGHT_OPEN_DELAY_MS);
+        return;
+      }
+      host3.notify({ kind: "warning", message: "Nothing to read aloud in this thought" });
+      return;
+    }
+    hooks.beginRead({ source: "thought", speech, root: disclosure });
+  };
+  attempt();
+}
+function makeThoughtButton(disclosure) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "csh-thought-play";
+  button.setAttribute(THOUGHT_BUTTON_FLAG, "");
+  const sync = () => {
+    const active = playback.source === "thought" && playback.root === disclosure;
+    relabelButton(button, active ? "Stop CopySpeech reading" : "Read thought aloud with CopySpeech");
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.dataset.active = active ? "true" : "false";
+    button.replaceChildren(svgGlyph(active ? ICON_STOP : ICON_PLAY, 14));
+  };
+  attachTooltip(button);
+  button.addEventListener("click", () => {
+    if (playback.source === "thought" && playback.root === disclosure) {
+      stopReadingNow();
+      return;
+    }
+    if (hooks.beginRead === null)
+      return;
+    readThought(disclosure);
+  });
+  messageButtonSyncs.add({ button, sync });
+  sync();
+  return button;
+}
+function ensureMessageButton(row) {
+  if (row.querySelector("button[" + PLAY_BUTTON_FLAG + "]") !== null)
+    return;
+  const root = row.closest(MESSAGE_ROOT_SELECTOR);
+  if (root === null)
+    return;
+  row.appendChild(makeMessageButton(root));
+}
+function ensureThoughtButton(disclosure) {
+  if (disclosure.querySelector("button[" + THOUGHT_BUTTON_FLAG + "]") !== null)
+    return;
+  const row = disclosure.querySelector(THOUGHT_ROW_SELECTOR);
+  const toggle = row === null ? null : row.querySelector(THOUGHT_TOGGLE_SELECTOR);
+  if (toggle === null)
+    return;
+  row.insertBefore(makeThoughtButton(disclosure), toggle.nextSibling);
+}
+function cleanupButtons() {
   if (messageTooltip !== null && !messageTooltip.button.isConnected)
     hideMessageTooltip();
   if (messageTooltipPending !== null && !messageTooltipPending.isConnected)
@@ -1561,29 +1680,81 @@ function scanMessageRows() {
     if (!entry.button.isConnected)
       messageButtonSyncs.delete(entry);
   }
+}
+function scanMessageRows() {
+  cleanupButtons();
   for (const row of document.querySelectorAll(MESSAGE_ACTIONS_SELECTOR)) {
-    if (row.querySelector("button[" + PLAY_BUTTON_FLAG + "]") !== null)
-      continue;
-    const root = row.closest(MESSAGE_ROOT_SELECTOR);
-    if (root === null)
-      continue;
-    row.appendChild(makeMessageButton(root));
+    ensureMessageButton(row);
+  }
+  for (const disclosure of document.querySelectorAll(THOUGHT_SELECTOR)) {
+    ensureThoughtButton(disclosure);
   }
 }
-function scheduleScan() {
-  if (scanQueued || buttonsObserver === null)
+function processAddedElement(node) {
+  if (node.hasAttribute(PLAY_BUTTON_FLAG) || node.hasAttribute(THOUGHT_BUTTON_FLAG))
     return;
-  scanQueued = true;
-  window.requestAnimationFrame(() => {
-    scanQueued = false;
-    scanMessageRows();
-  });
+  if (node.matches(MESSAGE_ACTIONS_SELECTOR)) {
+    ensureMessageButton(node);
+  } else if (node.matches(THOUGHT_SELECTOR)) {
+    ensureThoughtButton(node);
+  } else if (node.matches(THOUGHT_ROW_SELECTOR) || node.matches(THOUGHT_TOGGLE_SELECTOR)) {
+    const disclosure = node.closest(THOUGHT_SELECTOR);
+    if (disclosure !== null)
+      ensureThoughtButton(disclosure);
+  }
+  if (node.firstElementChild === null)
+    return;
+  for (const row of node.querySelectorAll(MESSAGE_ACTIONS_SELECTOR))
+    ensureMessageButton(row);
+  for (const disclosure of node.querySelectorAll(THOUGHT_SELECTOR)) {
+    ensureThoughtButton(disclosure);
+  }
+}
+function containsPluginButton(node) {
+  if (node.hasAttribute(PLAY_BUTTON_FLAG) || node.hasAttribute(THOUGHT_BUTTON_FLAG))
+    return true;
+  if (node.firstElementChild === null)
+    return false;
+  return node.querySelector("button[" + PLAY_BUTTON_FLAG + "], button[" + THOUGHT_BUTTON_FLAG + "]") !== null;
+}
+function repairRemovedButton(target) {
+  if (target === null || target.nodeType !== 1 || !target.isConnected)
+    return;
+  if (target.matches(MESSAGE_ACTIONS_SELECTOR)) {
+    ensureMessageButton(target);
+    return;
+  }
+  if (target.matches(THOUGHT_ROW_SELECTOR) || target.matches(THOUGHT_SELECTOR)) {
+    const disclosure = target.closest(THOUGHT_SELECTOR);
+    if (disclosure !== null)
+      ensureThoughtButton(disclosure);
+  }
+}
+function onMutations(records) {
+  let lostButton = false;
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1)
+        processAddedElement(node);
+    }
+    for (const node of record.removedNodes) {
+      if (node.nodeType !== 1)
+        continue;
+      if (!containsPluginButton(node))
+        continue;
+      lostButton = true;
+      repairRemovedButton(record.target);
+    }
+  }
+  if (lostButton)
+    cleanupButtons();
 }
 function installMessageButtons() {
   if (buttonsObserver !== null || window.MutationObserver === undefined)
     return;
-  buttonsObserver = new window.MutationObserver(scheduleScan);
-  buttonsObserver.observe(document.documentElement, { childList: true, subtree: true });
+  buttonsObserver = new window.MutationObserver(onMutations);
+  const scope = document.body ?? document.documentElement;
+  buttonsObserver.observe(scope, { childList: true, subtree: true });
   scanMessageRows();
 }
 function removeMessageButtons() {
@@ -1592,7 +1763,7 @@ function removeMessageButtons() {
     buttonsObserver.disconnect();
     buttonsObserver = null;
   }
-  for (const button of document.querySelectorAll("button[" + PLAY_BUTTON_FLAG + "]")) {
+  for (const button of document.querySelectorAll("button[" + PLAY_BUTTON_FLAG + "], button[" + THOUGHT_BUTTON_FLAG + "]")) {
     button.remove();
   }
   messageButtonSyncs.clear();
@@ -1757,7 +1928,7 @@ function SettingsPage({ storage, settings }) {
         onChange: (on) => update({ follow: on })
       }),
       jsx2(ToggleRow, {
-        label: "Show play buttons on replies",
+        label: "Show play buttons on replies and thoughts",
         checked: s.messageButtons,
         onChange: (on) => update({ messageButtons: on })
       }),
@@ -1842,6 +2013,10 @@ var UI_STYLE = [
   "@media (hover:hover){.csh-msg-play:hover{background:color-mix(in oklab, var(--ui-text-tertiary) 12%, transparent);color:var(--ui-text-secondary)}}",
   ".csh-msg-play:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}",
   ".csh-msg-play svg{width:15px;height:15px;display:block}",
+  ".csh-thought-play{width:22px;height:22px;border:none;border-radius:5px;background:transparent;padding:3px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 auto;cursor:pointer;color:inherit}",
+  "@media (hover:hover){.csh-thought-play:hover{background:color-mix(in oklab, var(--ui-text-tertiary) 12%, transparent);color:var(--ui-text-secondary)}}",
+  ".csh-thought-play:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}",
+  ".csh-thought-play svg{width:14px;height:14px;display:block}",
   ".csh-tooltip{position:fixed;z-index:2147483002;pointer-events:none;max-width:min(24rem, calc(100vw - 24px));border-radius:4px;background:var(--foreground);color:var(--background);padding:4px 8px;font-family:inherit;font-size:0.6875rem;font-weight:500;line-height:1.4;overflow-wrap:anywhere;white-space:normal}",
   ".csh-bar{display:inline-flex;align-items:center;align-self:flex-start;gap:2px;padding:0 2px}",
   ".csh-bar-btn{width:26px;height:26px;border:none;border-radius:6px;background:transparent;padding:5px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ui-text-secondary)}",
@@ -1870,7 +2045,7 @@ function installUiStyle() {
 function uiAvailable() {
   return window.MutationObserver !== undefined && window.document !== undefined;
 }
-var src_default = {
+var index_default = {
   id: ID,
   name: "CopySpeech",
   description: "Reads new completed Hermes replies aloud through the running CopySpeech app.",
@@ -1907,6 +2082,7 @@ var src_default = {
           }
           const requestId = nextRequestId();
           const selection = plan.source === "selection";
+          const thought = plan.source === "thought";
           const speech = speechForRead(plan.source, plan.speech, readSettings(storage));
           if (speech === "") {
             host5.notify({
@@ -1916,7 +2092,7 @@ var src_default = {
             return null;
           }
           rememberPlayback(plan.source, requestId, selection ? null : plan.root ?? null, selection ? plan.range ?? null : null);
-          const target = selection ? { kind: "selection", range: plan.range ?? null, speechNorms: wordNorms(speech) } : { kind: "message", root: plan.root ?? null };
+          const target = selection ? { kind: "selection", range: plan.range ?? null, speechNorms: wordNorms(speech) } : { kind: thought ? "thought" : "message", root: plan.root ?? null };
           startRun(ctx, () => readSettings(storage), focusedSession(), target, requestId);
           const controller = new AbortController;
           playback.speakAbort = controller;
@@ -2092,7 +2268,7 @@ export {
   clampCount,
   clearPlayback,
   createGlidePill,
-  src_default as default,
+  index_default as default,
   draftView,
   dropSkippedMarkup,
   excerptSpeech,
@@ -2101,6 +2277,7 @@ export {
   livePill,
   livePillEnv,
   makeMessageButton,
+  makeThoughtButton,
   measureWord,
   normalizeSettings,
   pendingEdits,
@@ -2114,6 +2291,7 @@ export {
   startRun,
   stopCaptions,
   stopReadingNow,
+  thoughtTokens,
   toSpeech,
   tokenLive,
   tokenRange,
