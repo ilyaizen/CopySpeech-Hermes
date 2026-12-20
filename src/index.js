@@ -3,7 +3,7 @@ import { jsx } from "react/jsx-runtime";
 import { focusedSession } from "./captions/dom.js";
 import { startRun, stopCaptions } from "./captions/run.js";
 import { wordNorms } from "./captions/words.js";
-import { ID, SETTINGS_KEY } from "./constants.js";
+import { ID, SETTINGS_KEY, TRIGGER_START_WAIT_MS } from "./constants.js";
 import { markReachable, nextRequestId, notifyOffline, postSpeech } from "./control.js";
 import {
   forgetPlayback,
@@ -31,7 +31,7 @@ import {
   removeMessageButtons,
   syncMessageButtons
 } from "./ui/message-buttons.js";
-import { dismissSelectionPill, onSelectionChange } from "./ui/selection.js";
+import { dismissSelectionPill, onCopy, onSelectionChange } from "./ui/selection.js";
 import { SettingsPage } from "./ui/settings-page.js";
 import { installCaptionStyle, installUiStyle } from "./ui/style.js";
 
@@ -136,10 +136,28 @@ export default {
       return next;
     };
     hooks.beginRead = beginReading;
+    // A double-copy follows the reading CopySpeech's own trigger starts. The
+    // plugin posts no /speak, so CopySpeech speaks the text once.
+    hooks.followSelection = (selection) => {
+      startRun(
+        ctx,
+        () => readSettings(storage),
+        focusedSession(),
+        {
+          kind: "selection",
+          range: selection.range,
+          speechNorms: wordNorms(selection.speech),
+          forceGlide: true,
+          waitMs: TRIGGER_START_WAIT_MS
+        },
+        null
+      );
+    };
 
     ctx.onDispose(() => {
       for (const unsubscribe of unsubscribes) unsubscribe();
       hooks.beginRead = null;
+      hooks.followSelection = null;
       hooks.settings = null;
       // Unloading the plugin stops its reading, not just the paint.
       if (playback.speakAbort !== null) {
@@ -180,6 +198,9 @@ export default {
     if (ui) {
       ctx.addEventListener(document, "selectionchange", () => {
         onSelectionChange();
+      });
+      ctx.addEventListener(document, "copy", () => {
+        onCopy();
       });
       ctx.addEventListener(
         window,

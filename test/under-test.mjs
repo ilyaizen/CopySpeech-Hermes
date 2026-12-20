@@ -24,6 +24,7 @@ var playback = {
 };
 var hooks = {
   beginRead: null,
+  followSelection: null,
   settings: null
 };
 
@@ -58,6 +59,9 @@ var CAPTION_NAME = "copyspeech-word";
 var CAPTION_STYLE_ID = "copyspeech-hermes-captions";
 var CAPTION_POLL_MS = 120;
 var CAPTION_SILENCE_MS = 60000;
+var DOUBLE_COPY_DEBOUNCE_MS = 50;
+var DOUBLE_COPY_WINDOW_MS = 1500;
+var TRIGGER_START_WAIT_MS = 1e4;
 var FOLLOW_BAND_TOP = 0.15;
 var FOLLOW_BAND_BOTTOM = 0.82;
 var FOLLOW_ANCHOR = 0.34;
@@ -858,6 +862,8 @@ function endRun(run) {
 function paintMode(run, settings) {
   if (!settings.captions && run.forceCaptions !== true)
     return "none";
+  if (run.forceGlide === true)
+    return "glide";
   return settings.glide ? "glide" : "plain";
 }
 function pollPlan(run, settings, focusedId, owned = false) {
@@ -1028,7 +1034,8 @@ function onStatus(run, body) {
   }
   const ended = body !== null && !live && !body.captions;
   run.endedPolls = ended ? run.endedPolls + 1 : 0;
-  const silent = now - run.lastSeen >= CAPTION_SILENCE_MS;
+  const silence = !run.seenActive && run.waitMs > 0 ? run.waitMs : CAPTION_SILENCE_MS;
+  const silent = now - run.lastSeen >= silence;
   if (silent || run.seenActive && run.endedPolls >= 2)
     endPlaybackRun(run);
 }
@@ -1077,6 +1084,8 @@ function startRun(ctx, settingsNow, sessionId, target, requestId) {
   const id = requestId === undefined ? null : requestId;
   const controlled = kind !== "latest" || id !== null;
   const force = controlled && kind === "selection";
+  const forceGlide = target?.forceGlide === true;
+  const waitMs = target?.waitMs ?? 0;
   const paints = current.captions && (current.glide || captionsSupported());
   if (!controlled && !current.follow && !paints)
     return;
@@ -1102,7 +1111,9 @@ function startRun(ctx, settingsNow, sessionId, target, requestId) {
     },
     controlled,
     forceCaptions: force,
-    mode: paintMode({ forceCaptions: force }, current),
+    forceGlide,
+    waitMs,
+    mode: paintMode({ forceCaptions: force, forceGlide }, current),
     follow: current.follow,
     scroller: null,
     watched: null,
@@ -1871,6 +1882,49 @@ function readSelectedRange() {
   }
   hooks.beginRead({ source: "selection", speech, range });
 }
+var lastCopyText = null;
+var lastCopyAt = 0;
+function doubleCopyTriggered(text, now) {
+  if (lastCopyAt !== 0 && now - lastCopyAt < DOUBLE_COPY_DEBOUNCE_MS)
+    return false;
+  const triggered = lastCopyText !== null && lastCopyText === text && now - lastCopyAt < DOUBLE_COPY_WINDOW_MS;
+  if (triggered)
+    lastCopyText = null;
+  else
+    lastCopyText = text;
+  lastCopyAt = now;
+  return triggered;
+}
+function onCopy() {
+  const now = Date.now();
+  const selection = window.getSelection();
+  if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) {
+    lastCopyText = null;
+    lastCopyAt = now;
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const text = range.toString();
+  if (text.trim() === "") {
+    lastCopyText = null;
+    lastCopyAt = now;
+    return;
+  }
+  if (!doubleCopyTriggered(text, now))
+    return;
+  const settings = hooks.settings === null ? DEFAULTS : hooks.settings();
+  if (!settings.selectionRead)
+    return;
+  if (!selectionInsideReply(range))
+    return;
+  const speech = toSpeech(text);
+  if (speech === "")
+    return;
+  dismissSelectionPill();
+  if (hooks.followSelection !== null) {
+    hooks.followSelection({ range: range.cloneRange(), speech });
+  }
+}
 
 // src/ui/settings-page.js
 function SettingsPage({ storage, settings }) {
@@ -2119,10 +2173,20 @@ var index_default = {
       return next;
     };
     hooks.beginRead = beginReading;
+    hooks.followSelection = (selection) => {
+      startRun(ctx, () => readSettings(storage), focusedSession(), {
+        kind: "selection",
+        range: selection.range,
+        speechNorms: wordNorms(selection.speech),
+        forceGlide: true,
+        waitMs: TRIGGER_START_WAIT_MS
+      }, null);
+    };
     ctx.onDispose(() => {
       for (const unsubscribe of unsubscribes)
         unsubscribe();
       hooks.beginRead = null;
+      hooks.followSelection = null;
       hooks.settings = null;
       if (playback.speakAbort !== null) {
         playback.speakAbort.abort();
@@ -2164,6 +2228,9 @@ var index_default = {
     if (ui) {
       ctx.addEventListener(document, "selectionchange", () => {
         onSelectionChange();
+      });
+      ctx.addEventListener(document, "copy", () => {
+        onCopy();
       });
       ctx.addEventListener(window, "scroll", () => {
         dismissSelectionPill();

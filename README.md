@@ -14,6 +14,10 @@ Every Thought block has a small play icon in its header, beside the Thought labe
 
 Select text inside a reply and a small **Read aloud** pill appears above the selection. Click it and CopySpeech reads only the selected words. The caption highlight keeps painting inside the former selection. Escape, a scroll, or clearing the selection removes the pill.
 
+## Double-copy selected text
+
+Select text inside a reply and press Ctrl+C twice within CopySpeech's double-copy window (1.5 seconds by default). CopySpeech reads it once. The plugin detects the same double-copy and follows CopySpeech's reading with the gliding pill over the selected words, even when **Glide between words** is off. It does not send its own `/speak`, and the playback bar does not control this reading because the CopySpeech desktop trigger started it; pause or stop it in CopySpeech. The plugin's follow runs only while **Read aloud on selection** is on.
+
 ## Playback bar
 
 While a reading this plugin started is playing, a small bar sits at the top left of the chat input, inside the composer outline:
@@ -37,7 +41,7 @@ Settings → Plugins → CopySpeech.
   - **Glide between words** – off by default. Shown only with highlight on. Moves one pill from word to word instead of switching the highlight.
 - **Follow playback** – off by default. Scrolls the reply to keep the spoken word in view. Works with highlights off.
 - **Show play buttons on replies and thoughts** – on by default.
-- **Read aloud on selection** – on by default.
+- **Read aloud on selection** – on by default. Shows the Read aloud pill and follows CopySpeech when you double-copy selected reply text.
 
 Changes apply only when you press **Save**. The page shows **Unsaved changes** with Save and Cancel until then. Cancel discards unsaved edits. Replies keep using the saved values until you Save.
 
@@ -49,7 +53,7 @@ Palette command `CopySpeech: Toggle auto-read` saves at once and changes only th
 
 - Needs CopySpeech running and the reply open in the focused chat. Switching to another chat stops the highlight and the follow, but the reading keeps playing and the bar still retires when it ends. Returning to the reply's chat resumes the highlight.
 - Stop (the bar, the reply button, or the palette) cancels the reading in CopySpeech, including a read still queued behind a stop, so no further synthesis runs for it.
-- Reads CopySpeech's `GET /status` every 120 ms while a plugin-started reading plays, for highlights, follow, or the bar. With highlights and follow off, it still polls so the bar retires when the reading ends, but paints nothing. With no reading, it sends no status requests.
+- Reads CopySpeech's `GET /status` every 120 ms while a plugin-started reading plays, and while following a double-copy reading. With highlights and follow off, it still polls so the bar retires when the reading ends, but paints nothing. With no reading, it sends no status requests.
 - Paints with the CSS Custom Highlight API (`::highlight(copyspeech-word)`). No Hermes source or bundle is patched. Without that API, plain highlights paint nothing; glide and follow still work.
 - With glide on, a fixed white `mix-blend-mode: difference` pill moves between words in one rAF loop. It follows scroll, clips to every ancestor whose overflow hides or scrolls content and to the viewport, and hides when its word scrolls out of view.
 - A play-button read paints inside that reply. A selection read paints inside the former selection. A Thought read paints inside that Thought's reasoning body. An automatic read paints inside the reply whose words matched first, and keeps that reply when a newer reply streams during the reading.

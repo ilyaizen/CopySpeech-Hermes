@@ -24,5 +24,6 @@ export const playback = {
 // Filled in by register(). The message buttons and the selection pill start reads through these.
 export const hooks = {
   beginRead: null,
+  followSelection: null,
   settings: null
 };

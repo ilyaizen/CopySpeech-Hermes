@@ -69,9 +69,11 @@ function endRun(run) {
 }
 
 // Paint mode of a run: none with captions off, glide with the pill, else the
-// CSS highlight. A selection read paints even with the captions switch off.
+// CSS highlight. A selection read paints even with the captions switch off, and
+// a followed double-copy always glides over the selected words.
 function paintMode(run, settings) {
   if (!settings.captions && run.forceCaptions !== true) return "none";
+  if (run.forceGlide === true) return "glide";
   return settings.glide ? "glide" : "plain";
 }
 
@@ -285,7 +287,9 @@ function onStatus(run, body) {
   // throttled or briefly stale webview report, so end only after two in a row.
   const ended = body !== null && !live && !body.captions;
   run.endedPolls = ended ? run.endedPolls + 1 : 0;
-  const silent = now - run.lastSeen >= CAPTION_SILENCE_MS;
+  const silence =
+    !run.seenActive && run.waitMs > 0 ? run.waitMs : CAPTION_SILENCE_MS;
+  const silent = now - run.lastSeen >= silence;
   if (silent || (run.seenActive && run.endedPolls >= 2)) endPlaybackRun(run);
 }
 
@@ -349,6 +353,8 @@ export function startRun(ctx, settingsNow, sessionId, target, requestId) {
   const id = requestId === undefined ? null : requestId;
   const controlled = kind !== "latest" || id !== null;
   const force = controlled && kind === "selection";
+  const forceGlide = target?.forceGlide === true;
+  const waitMs = target?.waitMs ?? 0;
   // Glide paints with the pill, which needs no highlight API. Plain captions need it.
   const paints = current.captions && (current.glide || captionsSupported());
   // Follow needs no paint, so it runs where captions cannot paint.
@@ -375,7 +381,9 @@ export function startRun(ctx, settingsNow, sessionId, target, requestId) {
     },
     controlled: controlled,
     forceCaptions: force,
-    mode: paintMode({ forceCaptions: force }, current),
+    forceGlide: forceGlide,
+    waitMs: waitMs,
+    mode: paintMode({ forceCaptions: force, forceGlide: forceGlide }, current),
     follow: current.follow,
     scroller: null,
     watched: null,

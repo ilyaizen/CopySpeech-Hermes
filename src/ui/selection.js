@@ -1,5 +1,11 @@
 import { host } from "@hermes/plugin-sdk";
-import { DEFAULTS, MESSAGE_BODY_SELECTOR, MESSAGE_ROOT_SELECTOR } from "../constants.js";
+import {
+  DEFAULTS,
+  DOUBLE_COPY_DEBOUNCE_MS,
+  DOUBLE_COPY_WINDOW_MS,
+  MESSAGE_BODY_SELECTOR,
+  MESSAGE_ROOT_SELECTOR
+} from "../constants.js";
 import { toSpeech } from "../speech.js";
 import { hooks } from "../state.js";
 
@@ -102,4 +108,52 @@ function readSelectedRange() {
     return;
   }
   hooks.beginRead({ source: "selection", speech: speech, range: range });
+}
+
+// ---- Double-copy follow ----
+// CopySpeech's desktop app owns double-copy detection and speaking. The plugin
+// mirrors its default clipboard state machine on copy events so it can follow
+// the reading CopySpeech starts over a reply selection, without posting a
+// second /speak.
+
+let lastCopyText = null;
+let lastCopyAt = 0;
+
+function doubleCopyTriggered(text, now) {
+  // Ignore clipboard events too close together: one copy can report twice.
+  if (lastCopyAt !== 0 && now - lastCopyAt < DOUBLE_COPY_DEBOUNCE_MS) return false;
+  const triggered =
+    lastCopyText !== null && lastCopyText === text && now - lastCopyAt < DOUBLE_COPY_WINDOW_MS;
+  // Consume the trigger: a third quick copy arms the next one.
+  if (triggered) lastCopyText = null;
+  else lastCopyText = text;
+  lastCopyAt = now;
+  return triggered;
+}
+
+export function onCopy() {
+  const now = Date.now();
+  const selection = window.getSelection();
+  if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) {
+    lastCopyText = null;
+    lastCopyAt = now;
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const text = range.toString();
+  if (text.trim() === "") {
+    lastCopyText = null;
+    lastCopyAt = now;
+    return;
+  }
+  if (!doubleCopyTriggered(text, now)) return;
+  const settings = hooks.settings === null ? DEFAULTS : hooks.settings();
+  if (!settings.selectionRead) return;
+  if (!selectionInsideReply(range)) return;
+  const speech = toSpeech(text);
+  if (speech === "") return;
+  dismissSelectionPill();
+  if (hooks.followSelection !== null) {
+    hooks.followSelection({ range: range.cloneRange(), speech: speech });
+  }
 }

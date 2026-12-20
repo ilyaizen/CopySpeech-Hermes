@@ -27,6 +27,12 @@ export const CAPTION_NAME = "copyspeech-word";
 export const CAPTION_STYLE_ID = "copyspeech-hermes-captions";
 export const CAPTION_POLL_MS = 120;
 export const CAPTION_SILENCE_MS = 60000;
+// CopySpeech's default double-copy trigger: two copies of the same text within
+// 1.5 s, ignoring clipboard events under 50 ms apart. A followed trigger wait
+// ends a poll that never saw CopySpeech start playing.
+export const DOUBLE_COPY_DEBOUNCE_MS = 50;
+export const DOUBLE_COPY_WINDOW_MS = 1500;
+export const TRIGGER_START_WAIT_MS = 10000;
 // Follow keeps the spoken word between these fractions of the reply's scrollport.
 // Outside the band, its line moves to the anchor. Manual input pauses follow.
 export const FOLLOW_BAND_TOP = 0.15;
