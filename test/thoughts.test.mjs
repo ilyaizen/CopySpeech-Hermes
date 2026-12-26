@@ -118,6 +118,28 @@ test("thought play button sits in the disclosure row and reads the expanded thou
   world.dispose();
 });
 
+test("thought play button pauses after a heading and keeps list items separate", async () => {
+  const world = makeWorld(
+    '<div data-slot="aui_assistant-message-root" data-role="assistant">' +
+      '<div data-slot="aui_thinking-disclosure">' +
+      '<div data-slot="disclosure-row">' +
+      '<button data-slot="disclosure-row-toggle" type="button" aria-expanded="true">Thought</button>' +
+      "</div>" +
+      '<div data-slot="aui_thinking-body"><div><div data-slot="aui_reasoning-text" class="aui-md">' +
+      "<h2>Plan</h2><p>Do it.</p><ul><li>first</li><li>second</li></ul>" +
+      "</div></div></div>" +
+      "</div>" +
+      '<div class="aui-md"><p>Reply body.</p></div>' +
+      "</div>"
+  );
+  const button = document.querySelector("button[data-copyspeech-thought-play]");
+  button.click();
+  await flush();
+  assert.equal(world.speaks.length, 1);
+  assert.equal(world.speaks[0].text, "Plan.\n\nDo it.\n\nfirst\nsecond");
+  world.dispose();
+});
+
 test("thought play opens a collapsed disclosure before reading", async () => {
   const world = makeWorld(thoughtHtml(false));
   const disclosure = document.querySelector('[data-slot="aui_thinking-disclosure"]');

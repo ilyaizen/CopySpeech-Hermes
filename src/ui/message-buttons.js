@@ -1,11 +1,9 @@
 import { host } from "@hermes/plugin-sdk";
-import { thoughtText } from "../captions/dom.js";
+import { replyMarkdown, thoughtText } from "../captions/dom.js";
 import {
   MESSAGE_ACTIONS_SELECTOR,
-  MESSAGE_BODY_SELECTOR,
   MESSAGE_ROOT_SELECTOR,
   PLAY_BUTTON_FLAG,
-  REASONING_SELECTOR,
   THOUGHT_BUTTON_FLAG,
   THOUGHT_ROW_SELECTOR,
   THOUGHT_SELECTOR,
@@ -62,22 +60,6 @@ function showMessageTooltip(button) {
 
 let buttonsObserver = null;
 
-// The reply's rendered text for speech: the Markdown bodies' words, minus
-// reasoning and code blocks, joined as paragraphs.
-function spokenTextFromRoot(root) {
-  const parts = [];
-  for (const body of root.querySelectorAll(MESSAGE_BODY_SELECTOR)) {
-    if (body.closest(REASONING_SELECTOR) !== null) continue;
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      if (node.parentElement !== null && node.parentElement.closest("pre") !== null) continue;
-      parts.push(node.nodeValue ?? "");
-    }
-    parts.push("\n\n");
-  }
-  return toSpeech(parts.join(""));
-}
-
 // Both injected buttons show the host-style tooltip on hover and focus.
 function attachTooltip(button) {
   button.addEventListener("pointerenter", () => showMessageTooltip(button));
@@ -119,7 +101,7 @@ export function makeMessageButton(root) {
       return;
     }
     if (hooks.beginRead === null) return;
-    const speech = spokenTextFromRoot(root);
+    const speech = replyMarkdown(root);
     if (speech === "") {
       host.notify({ kind: "warning", message: "Nothing to read aloud in this reply" });
       return;

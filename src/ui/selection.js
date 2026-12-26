@@ -1,4 +1,5 @@
 import { host } from "@hermes/plugin-sdk";
+import { renderedMarkdownRange } from "../captions/dom.js";
 import {
   DEFAULTS,
   DOUBLE_COPY_DEBOUNCE_MS,
@@ -100,7 +101,7 @@ function readSelectedRange() {
   const range = selectionPill.range;
   dismissSelectionPill();
   if (range === null || !range.startContainer.isConnected) return;
-  const speech = toSpeech(range.toString());
+  const speech = toSpeech(renderedMarkdownRange(range));
   const selection = window.getSelection();
   if (selection !== null) selection.removeAllRanges();
   if (speech === "") {
@@ -150,7 +151,7 @@ export function onCopy() {
   const settings = hooks.settings === null ? DEFAULTS : hooks.settings();
   if (!settings.selectionRead) return;
   if (!selectionInsideReply(range)) return;
-  const speech = toSpeech(text);
+  const speech = toSpeech(renderedMarkdownRange(range));
   if (speech === "") return;
   dismissSelectionPill();
   if (hooks.followSelection !== null) {

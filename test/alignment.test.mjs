@@ -165,3 +165,40 @@ test("alignDetail rejects text when under half the words map", () => {
   const words = ["one", "x", "y", "z"].map((norm, i) => ({ norm, start_ms: i, end_ms: i + 1 }));
   assert.equal(alignDetail(words, tokens, 0).ok, false);
 });
+
+test("alignDetail skips spoken punctuation words with no rendered token", () => {
+  const tokens = wordTokens("Run bun test/captions.mjs --verbose");
+  const words = ["run", "bun", "test", "slash", "captions", "dot", "mjs", "dash", "dash", "verbose"].map(
+    (norm, i) => ({ norm, start_ms: i, end_ms: i + 1 })
+  );
+  const detail = alignDetail(words, tokens, 0);
+  assert.equal(detail.ok, true);
+  assert.deepEqual(detail.map, [0, 1, 2, -1, 3, -1, 4, -1, -1, 5]);
+});
+
+test("alignDetail tolerates the TTS slash-option expansion", () => {
+  const tokens = wordTokens("bun test/captions.mjs");
+  const words = ["bun", "test", "or", "captions", "dot", "mjs"].map((norm, i) => ({
+    norm,
+    start_ms: i,
+    end_ms: i + 1
+  }));
+  const detail = alignDetail(words, tokens, 0);
+  assert.equal(detail.ok, true);
+  assert.deepEqual(detail.map, [0, 1, -1, 2, -1, 3]);
+});
+
+test("alignDetail anchors a single content word after spoken punctuation", () => {
+  const detail = alignDetail(
+    ["star", "dot", "mjs"].map((norm, i) => ({ norm, start_ms: i, end_ms: i + 1 })),
+    wordTokens("*.mjs"),
+    0
+  );
+  assert.equal(detail.ok, true);
+  assert.deepEqual(detail.map, [-1, -1, 0]);
+});
+
+test("alignDetail still refuses a lone common word", () => {
+  const detail = alignDetail([{ norm: "the", start_ms: 0, end_ms: 1 }], wordTokens("the"), 0);
+  assert.equal(detail.ok, false);
+});

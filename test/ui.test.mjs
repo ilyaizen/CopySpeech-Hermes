@@ -59,6 +59,18 @@ test("selection can start at a reply paragraph boundary", () => {
   dom.window.close();
 });
 
+test("a selection across a heading and paragraph keeps the heading pause", () => {
+  const dom = new JSDOM('<div class="aui-md"><h2>Answer</h2><p>Intro line.</p></div>');
+  const md = dom.window.document.querySelector(".aui-md");
+  const range = dom.window.document.createRange();
+  range.setStart(md.querySelector("h2").firstChild, 0);
+  range.setEnd(md.querySelector("p").firstChild, 5);
+  const markdown = mod.renderedMarkdownRange(range);
+  assert.equal(markdown, "## Answer\n\nIntro");
+  assert.equal(mod.toSpeech(markdown), "Answer.\n\nIntro");
+  dom.window.close();
+});
+
 test("clicking another reply replaces a manual reading still waiting for completion", async () => {
   const dom = new JSDOM(
     '<div data-slot="aui_assistant-message-root" data-role="assistant"><div class="aui-md">First reply</div><div class="aui-message-actions-desktop"></div></div>' +
@@ -105,4 +117,70 @@ test("clicking another reply replaces a manual reading still waiting for complet
   assert.equal(requests[2].body.text, "Second reply");
   for (const dispose of disposers) dispose();
   dom.window.close();
+});
+
+const REPLY_HTML =
+  '<div data-slot="aui_assistant-message-root" data-role="assistant">' +
+  '<div class="aui-md"><h2>Answer</h2>' +
+  '<p>Intro line with <code>bun test/captions.mjs</code>.</p>' +
+  "<ul><li>first item</li><li>second item</li></ul></div>" +
+  '<div class="aui-message-actions-desktop"></div>' +
+  "</div>";
+
+async function messageRead(saved) {
+  const dom = new JSDOM(REPLY_HTML, { url: "https://hermes.local", pretendToBeVisual: true });
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.NodeFilter = dom.window.NodeFilter;
+  globalThis.localStorage = { getItem: () => null };
+  globalThis.host = {
+    state: {
+      focusedSessionId: { get: () => "s1" },
+      focusedStoredSessionId: { get: () => "s1" },
+      activeSessionId: { get: () => "s1" }
+    },
+    notify() {}
+  };
+  const requests = [];
+  globalThis.fetch = (url, options) => {
+    requests.push({ url: fetchUrlText(url), body: JSON.parse(options.body) });
+    if (fetchUrlText(url).endsWith("/speak")) return new Promise(() => {});
+    return Promise.resolve({ ok: true });
+  };
+  const disposers = [];
+  const ctx = {
+    storage: {
+      get: (key, fallback) => (key === "settings" && saved !== undefined ? saved : fallback),
+      set() {}
+    },
+    onEvent() {},
+    onDispose(fn) {
+      disposers.push(fn);
+    },
+    addEventListener() {},
+    setInterval() {
+      return () => {};
+    },
+    register() {},
+    registerSettingsPage() {}
+  };
+  plugin.register(ctx);
+  document.querySelector("[data-copyspeech-play]").click();
+  await flush();
+  for (const dispose of disposers) dispose();
+  dom.window.close();
+  return requests;
+}
+
+test("message play button keeps blocks separate and pauses after a heading", async () => {
+  const requests = await messageRead({ excerpt: false });
+  assert.equal(
+    requests[0].body.text,
+    "Answer.\n\nIntro line with bun test slash captions dot mjs.\n\nfirst item\nsecond item"
+  );
+});
+
+test("message play button skips headings and list items when sections are skipped", async () => {
+  const requests = await messageRead({ excerpt: false, skipMarkdownSections: true });
+  assert.equal(requests[0].body.text, "Intro line with bun test slash captions dot mjs.");
 });

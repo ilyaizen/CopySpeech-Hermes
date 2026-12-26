@@ -4,7 +4,7 @@ Reads each new completed assistant reply aloud through the running CopySpeech ap
 
 ## Play a reply
 
-Hover a reply and click the speaker button in its action row, beside Copy and Read aloud. While CopySpeech reads that reply, the button shows a stop square and clicking it stops the reading. The button reads the reply's rendered text; code blocks and reasoning are not read.
+Hover a reply and click the speaker button in its action row, beside Copy and Read aloud. While CopySpeech reads that reply, the button shows a stop square and clicking it stops the reading. The button reads the reply's rendered text; code blocks and reasoning are not read. Paths, commands, and flags are spelled out for speech (for example `bun test/captions.mjs` reads as "bun test slash captions dot mjs"), and Markdown headings get a sentence pause.
 
 ## Play a thought
 
@@ -55,7 +55,7 @@ Palette command `CopySpeech: Toggle auto-read` saves at once and changes only th
 - Stop (the bar, the reply button, or the palette) cancels the reading in CopySpeech, including a read still queued behind a stop, so no further synthesis runs for it.
 - Reads CopySpeech's `GET /status` every 120 ms while a plugin-started reading plays, and while following a double-copy reading. With highlights and follow off, it still polls so the bar retires when the reading ends, but paints nothing. With no reading, it sends no status requests.
 - Paints with the CSS Custom Highlight API (`::highlight(copyspeech-word)`). No Hermes source or bundle is patched. Without that API, plain highlights paint nothing; glide and follow still work.
-- With glide on, a fixed white `mix-blend-mode: difference` pill moves between words in one rAF loop. It follows scroll, clips to every ancestor whose overflow hides or scrolls content and to the viewport, and hides when its word scrolls out of view.
+- With glide on, a fixed translucent highlight pill moves between words in one rAF loop. It follows scroll, clips to every ancestor whose overflow hides or scrolls content and to the viewport, and hides when its word scrolls out of view.
 - A play-button read paints inside that reply. A selection read paints inside the former selection. A Thought read paints inside that Thought's reasoning body. An automatic read paints inside the reply whose words matched first, and keeps that reply when a newer reply streams during the reading.
 - A word whose text changed in place (a Markdown re-render) drops its highlight and aligns again on the next poll. The plugin does not throw on it.
 - Finds the reply's text in the assistant message, skipping reasoning blocks and code blocks. A Thought read aligns against the expanded reasoning body instead, skipping its code blocks.

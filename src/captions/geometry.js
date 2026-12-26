@@ -30,8 +30,8 @@ function cubicBezier(x1, y1, x2, y2) {
   };
 }
 
-// Swift start, then settle. The same curve as the DSH pill.
-export const easeGlide = cubicBezier(0, 0.5, 0, 1);
+// Ease in and out: starts gently and lands gently. The same curve as the app's --ease-in-out token.
+export const easeGlide = cubicBezier(0.4, 0, 0.2, 1);
 
 // Overflow clips a box's content, but an inline box does not clip, so it is skipped.
 function clipsContent(style) {
@@ -92,16 +92,22 @@ export function firstPaintedRect(range) {
   });
 }
 
-// The padded box of a word's first painted client rect, cut to every clipping ancestor
-// and the viewport. Returns null when no part of the word is visible.
-export function measureWord(range, styleOf, viewport) {
+// The padded box of a word's first painted client rect, without clipping.
+export function measureBox(range) {
   const rect = firstPaintedRect(range);
   if (rect === undefined) return null;
-  const padded = {
+  return {
     left: rect.left - PILL_PAD_X,
     top: rect.top - PILL_PAD_Y,
     width: rect.width + 2 * PILL_PAD_X,
     height: rect.height + 2 * PILL_PAD_Y
   };
-  return cutRect(padded, clipBox(range.startContainer, styleOf, viewport));
+}
+
+// The padded box of a word's first painted client rect, cut to every clipping ancestor
+// and the viewport. Returns null when no part of the word is visible.
+export function measureWord(range, styleOf, viewport) {
+  const box = measureBox(range);
+  if (box === null) return null;
+  return cutRect(box, clipBox(range.startContainer, styleOf, viewport));
 }

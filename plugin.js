@@ -18,7 +18,6 @@ import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 var ID = "copyspeech-hermes";
 var SETTINGS_KEY = "hermes.plugin." + ID + ".settings";
 var CONTROL_URL = "http://127.0.0.1:43117";
-var SPEAK_URL = CONTROL_URL + "/speak";
 var HEALTH_URL = CONTROL_URL + "/health";
 var STATUS_URL = CONTROL_URL + "/status";
 var BUILT_IN_KEY = "hermes.desktop.autoSpeakReplies";
@@ -60,6 +59,7 @@ var GLIDE_FRAME_CAP_MS = 40;
 var PILL_PAD_X = 4;
 var PILL_PAD_Y = 2;
 var PILL_RADIUS_PX = 4;
+var PILL_FILL = "rgba(255, 208, 0, 0.35)";
 var PILL_Z_INDEX = 2147483646;
 var CLIP_OVERFLOW = ["auto", "scroll", "hidden", "clip"];
 var SEEK_STEP_MS = 5000;
@@ -74,6 +74,202 @@ var THOUGHT_TOGGLE_SELECTOR = '[data-slot="disclosure-row-toggle"]';
 var THOUGHT_BODY_SELECTOR = '[data-slot="aui_thinking-body"]';
 var THOUGHT_BUTTON_FLAG = "data-copyspeech-thought-play";
 var UI_STYLE_ID = "copyspeech-hermes-ui";
+
+// src/developer.js
+var WORD_CHAR = /[\p{L}\p{N}]/u;
+var CODE_SYMBOLS = {
+  "/": "slash",
+  "\\": "backslash",
+  ".": "dot",
+  "_": "underscore",
+  "-": "dash",
+  "=": "equals",
+  ":": "colon",
+  "@": "at",
+  "#": "hash",
+  "~": "tilde",
+  "*": "star",
+  "?": "question mark",
+  "&": "and",
+  "|": "pipe",
+  "<": "less than",
+  ">": "greater than",
+  "(": "open paren",
+  ")": "close paren",
+  "[": "open bracket",
+  "]": "close bracket",
+  "{": "open brace",
+  "}": "close brace",
+  "+": "plus",
+  "%": "percent",
+  "$": "dollar",
+  "^": "caret",
+  "!": "bang"
+};
+var PROSE_SYMBOLS = {
+  "/": "slash",
+  "\\": "backslash",
+  ".": "dot",
+  "_": "underscore",
+  "-": "dash",
+  "=": "equals",
+  ":": "colon",
+  "@": "at",
+  "#": "hash",
+  "~": "tilde",
+  "*": "star",
+  "?": "question mark",
+  "&": "and",
+  "|": "pipe",
+  "!": "bang",
+  "<": "less than",
+  ">": "greater than",
+  "+": "plus",
+  "%": "percent",
+  "$": "dollar"
+};
+var SPOKEN_SYMBOL_WORDS = new Set([
+  ...Object.values(CODE_SYMBOLS).flatMap((word) => word.split(" ")),
+  "or",
+  "per",
+  "without",
+  "with",
+  "not",
+  "applicable",
+  "point"
+]);
+function isWordChar(ch) {
+  return WORD_CHAR.test(ch);
+}
+function expandRun(run, symbols) {
+  let speak = "";
+  let i = 0;
+  while (i < run.length) {
+    const ch = run[i];
+    if (isWordChar(ch)) {
+      let j = i + 1;
+      while (j < run.length && isWordChar(run[j]))
+        j += 1;
+      speak += run.slice(i, j);
+      i = j;
+      continue;
+    }
+    const word = symbols[ch];
+    if (word !== undefined) {
+      speak += " " + word + " ";
+      i += 1;
+      continue;
+    }
+    speak += ch;
+    i += 1;
+  }
+  return speak;
+}
+function speakCode(text) {
+  const parts = [];
+  for (const match of String(text).matchAll(/\S+/gu)) {
+    parts.push(expandRun(match[0], CODE_SYMBOLS));
+  }
+  return parts.join(" ").replace(/[ \t]+/g, " ").trim();
+}
+var EDGE_LEAD = new Set(["(", '"', "'", "[", "{", "<"]);
+var EDGE_TAIL = new Set([")", '"', "'", "]", "}", ">", ",", ".", ";", ":", "!", "?"]);
+function splitEdges(run) {
+  let start = 0;
+  let end = run.length;
+  while (start < end && EDGE_LEAD.has(run[start]))
+    start += 1;
+  while (end > start && EDGE_TAIL.has(run[end - 1]))
+    end -= 1;
+  return { lead: run.slice(0, start), core: run.slice(start, end), tail: run.slice(end) };
+}
+function hasExpandableDot(text) {
+  for (let i = 0;i < text.length; i += 1) {
+    if (text[i] !== ".")
+      continue;
+    const prev = i > 0 ? text[i - 1] : "";
+    const next = i + 1 < text.length ? text[i + 1] : "";
+    if (!isWordChar(prev) || !isWordChar(next))
+      continue;
+    let end = i + 1;
+    while (end < text.length && isWordChar(text[end]))
+      end += 1;
+    const nextLength = end - (i + 1);
+    if (nextLength >= 2)
+      return true;
+    if (nextLength === 1 && next === next.toLowerCase() && next !== next.toUpperCase()) {
+      let start = i - 1;
+      while (start > 0 && isWordChar(text[start - 1]))
+        start -= 1;
+      if (i - start >= 2)
+        return true;
+    }
+    if (nextLength === 1 && /\d/.test(prev) && /\d/.test(next))
+      return true;
+  }
+  return false;
+}
+var URL_START = /^[a-z][a-z0-9+.-]*:\/\//i;
+var DEVELOPER_CORE = /[\/\\._=:@#~*?+%$&|!<>]/;
+function looksLikeDeveloperRun(core) {
+  if (core === "")
+    return false;
+  if (/^--?[A-Za-z]/.test(core))
+    return true;
+  if (!DEVELOPER_CORE.test(core))
+    return false;
+  if (URL_START.test(core) || /^www\./i.test(core))
+    return false;
+  if (core.includes("\\"))
+    return true;
+  const slash = core.includes("/");
+  const dotted = hasExpandableDot(core);
+  const startsPath = core.startsWith("/") && core.length > 1 || core.startsWith("./") || core.startsWith("../") || core.startsWith("~/") || /^[A-Za-z]:\\/.test(core);
+  const slashCount = (core.match(/[\\/]/g) ?? []).length;
+  if (slash && (startsPath || slashCount >= 2 || dotted || core.startsWith("@")))
+    return true;
+  if (/[A-Za-z0-9]_[A-Za-z0-9]/.test(core))
+    return true;
+  if (/^_[A-Za-z0-9]/.test(core) || /[A-Za-z0-9]_$/.test(core))
+    return true;
+  if (dotted)
+    return true;
+  if (/[A-Za-z0-9]=[A-Za-z0-9]/.test(core))
+    return true;
+  if (/^[A-Za-z][A-Za-z0-9.-]*:\d+$/.test(core))
+    return true;
+  if (/^[A-Za-z][A-Za-z0-9_-]*:[A-Za-z0-9_-]+$/.test(core))
+    return true;
+  if (/^\$[A-Za-z_]/.test(core) || /^%[A-Za-z_][A-Za-z0-9_]*%$/.test(core))
+    return true;
+  if (/^[A-Za-z]#$/.test(core) || /[A-Za-z]\+\+$/.test(core))
+    return true;
+  if (/^\.[A-Za-z][A-Za-z0-9_-]*$/.test(core))
+    return true;
+  if (/[?*]\.[A-Za-z0-9]/.test(core))
+    return true;
+  if (/[?*]/.test(core) && (dotted || slash || /^[?*]/.test(core)))
+    return true;
+  if (/^(?:&&|\|\||!=|==|<=|>=|->|=>|::|[<>=])$/.test(core))
+    return true;
+  if (/&&|\|\||!=|==|<=|>=|->|=>|::|[<>]/.test(core))
+    return true;
+  return false;
+}
+function speakDeveloperText(text) {
+  return String(text).replace(/\S+/gu, (run) => {
+    if (/^[A-Za-z0-9]+$/.test(run))
+      return run;
+    if (/^(?:&&|\|\||!=|==|<=|>=|->|=>|::|[<>=])$/.test(run)) {
+      return expandRun(run, PROSE_SYMBOLS).replace(/[ \t]+/g, " ").trim();
+    }
+    const edges = splitEdges(run);
+    if (!looksLikeDeveloperRun(edges.core))
+      return run;
+    const spoken = expandRun(edges.core, PROSE_SYMBOLS).replace(/[ \t]+/g, " ").trim();
+    return edges.lead + spoken + edges.tail;
+  });
+}
 
 // src/captions/words.js
 function wordTokens(text) {
@@ -91,19 +287,21 @@ function wordTokens(text) {
 function wordNorms(text) {
   return new Set(wordTokens(text).map((word) => word.norm));
 }
-function normalizeWord(raw) {
-  return String(raw).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-}
 function captionWords(caption) {
   const entries = Array.isArray(caption.words) ? caption.words : [];
   const words = [];
+  const timed = entries.filter((entry) => entry.end_ms > entry.start_ms).sort((a, b) => a.text_start - b.text_start);
+  let cursor = 0;
   for (const token of wordTokens(caption.text)) {
+    while (cursor < timed.length && timed[cursor].text_end <= token.start)
+      cursor += 1;
     let startMs = Infinity;
     let endMs = -Infinity;
-    for (const entry of entries) {
+    for (let scan = cursor;scan < timed.length; scan += 1) {
+      const entry = timed[scan];
+      if (entry.text_start >= token.end)
+        break;
       if (!(entry.text_end > token.start && entry.text_start < token.end))
-        continue;
-      if (entry.end_ms <= entry.start_ms)
         continue;
       startMs = Math.min(startMs, entry.start_ms);
       endMs = Math.max(endMs, entry.end_ms);
@@ -128,18 +326,52 @@ function runAt(words, tokens, i, at, need) {
   let cursor = at + 1;
   for (let k = i + 1;k < i + need; k += 1) {
     const found = findNear(tokens, words[k].norm, cursor);
-    if (found < 0)
-      return false;
-    cursor = found + 1;
+    if (found >= 0) {
+      cursor = found + 1;
+      continue;
+    }
+    if (SPOKEN_SYMBOL_WORDS.has(words[k].norm))
+      continue;
+    return false;
   }
   return true;
 }
-function resync(words, tokens, i, from) {
+function buildIndex(tokens) {
+  const index = new Map;
+  for (let i = 0;i < tokens.length; i += 1) {
+    const list = index.get(tokens[i].norm);
+    if (list === undefined)
+      index.set(tokens[i].norm, [i]);
+    else
+      list.push(i);
+  }
+  return index;
+}
+function firstAtOrAfter(list, from) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = low + high >> 1;
+    if (list[mid] < from)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+  return low;
+}
+function resync(words, tokens, i, from, index) {
   const need = Math.min(RUN_NEEDED, words.length - i);
-  if (need < 2)
+  if (need < 2) {
+    const afterSymbol = i > 0 && SPOKEN_SYMBOL_WORDS.has(words[i - 1].norm);
+    if (need !== 1 || !afterSymbol)
+      return -1;
+  }
+  const list = index.get(words[i].norm);
+  if (list === undefined)
     return -1;
-  for (let scan = from;scan < tokens.length; scan += 1) {
-    if (tokens[scan].norm === words[i].norm && runAt(words, tokens, i, scan, need))
+  for (let pos = firstAtOrAfter(list, from);pos < list.length; pos += 1) {
+    const scan = list[pos];
+    if (runAt(words, tokens, i, scan, need))
       return scan;
   }
   return -1;
@@ -148,37 +380,40 @@ function alignDetail(words, tokens, from) {
   const map = words.map(() => -1);
   let cursor = from;
   let mapped = 0;
+  let content = 0;
+  for (const word of words) {
+    if (!SPOKEN_SYMBOL_WORDS.has(word.norm))
+      content += 1;
+  }
+  let mappedContent = 0;
+  let index = null;
+  const resyncAt = (i, at) => {
+    if (index === null)
+      index = buildIndex(tokens);
+    return resync(words, tokens, i, at, index);
+  };
   for (let i = 0;i < words.length; i += 1) {
     let at = mapped === 0 ? -1 : findNear(tokens, words[i].norm, cursor);
     if (at >= 0 && !runAt(words, tokens, i, at, Math.min(RUN_NEEDED, words.length - i))) {
-      const far = resync(words, tokens, i, cursor);
+      const far = resyncAt(i, cursor);
       if (far >= 0)
         at = far;
     }
     if (at < 0)
-      at = resync(words, tokens, i, cursor);
+      at = resyncAt(i, cursor);
     if (at < 0)
       continue;
     map[i] = at;
     cursor = at + 1;
     mapped += 1;
+    if (!SPOKEN_SYMBOL_WORDS.has(words[i].norm))
+      mappedContent += 1;
   }
-  const ok = mapped > 0 && mapped * 2 >= words.length;
+  const ok = content > 0 ? mappedContent > 0 && mappedContent * 2 >= content : mapped > 0;
   return { ok, map, cursor, mapped };
 }
 
 // src/captions/dom.js
-var SELECTION_WORD = /\S+/gu;
-var SELECTION_WORD_CHAR = /[\p{L}\p{N}]/u;
-function wordSpan(raw) {
-  let start = 0;
-  let end = raw.length;
-  while (start < end && !SELECTION_WORD_CHAR.test(raw[start]))
-    start += 1;
-  while (end > start && !SELECTION_WORD_CHAR.test(raw[end - 1]))
-    end -= 1;
-  return { start, end };
-}
 function tokensFromRange(range, speechNorms) {
   const tokens = [];
   if (range === null)
@@ -200,19 +435,14 @@ function tokensFromRange(range, speechNorms) {
       continue;
     const inCode = node.parentElement !== null && node.parentElement.closest("code, pre") !== null;
     const slice = text.slice(first, last);
-    for (const match of slice.matchAll(SELECTION_WORD)) {
-      const norm = normalizeWord(match[0]);
-      if (norm === "")
-        continue;
-      const span = wordSpan(match[0]);
-      const base = first + match.index;
+    for (const token of wordTokens(slice)) {
       tokens.push({
         node,
-        start: base + span.start,
+        start: first + token.start,
         endNode: node,
-        end: base + span.end,
-        text: match[0].slice(span.start, span.end),
-        norm,
+        end: first + token.end,
+        text: token.text,
+        norm: token.norm,
         code: inCode
       });
     }
@@ -311,20 +541,255 @@ function thoughtTextNodes(disclosure) {
   }
   return nodes;
 }
-var THOUGHT_BLOCK_SELECTOR = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
-function thoughtText(disclosure) {
-  const parts = [];
-  let lastBlock = null;
-  for (const node of thoughtTextNodes(disclosure)) {
-    const block = node.parentElement === null ? null : node.parentElement.closest(THOUGHT_BLOCK_SELECTOR);
-    if (parts.length > 0 && block !== lastBlock)
-      parts.push(`
+var BLOCK_TAGS = new Set([
+  "P",
+  "DIV",
+  "SECTION",
+  "ARTICLE",
+  "MAIN",
+  "HEADER",
+  "FOOTER",
+  "ASIDE",
+  "NAV",
+  "UL",
+  "OL",
+  "LI",
+  "TABLE",
+  "THEAD",
+  "TBODY",
+  "TFOOT",
+  "TR",
+  "TD",
+  "TH",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "BLOCKQUOTE",
+  "PRE",
+  "HR",
+  "FIGURE",
+  "FIGCAPTION",
+  "DL",
+  "DT",
+  "DD",
+  "DETAILS",
+  "SUMMARY"
+]);
+function isBlockElement(element) {
+  return BLOCK_TAGS.has(element.tagName);
+}
+function isHeading(element) {
+  return /^H[1-6]$/.test(element.tagName);
+}
+function textValue(node, range) {
+  const value = node.nodeValue ?? "";
+  if (range === null || range === undefined)
+    return value;
+  if (!range.intersectsNode(node))
+    return "";
+  const start = node === range.startContainer ? range.startOffset : 0;
+  const end = node === range.endContainer ? range.endOffset : value.length;
+  return end > start ? value.slice(start, end) : "";
+}
+function inlineText(node, options) {
+  if (node.nodeType === 3)
+    return textValue(node, options.range);
+  if (node.nodeType !== 1)
+    return "";
+  if (options.skipReasoning && node.matches(REASONING_SELECTOR))
+    return "";
+  if (node.tagName === "SCRIPT" || node.tagName === "STYLE")
+    return "";
+  if (options.skipCode && node.tagName === "PRE")
+    return "";
+  if (node.tagName === "BR")
+    return " ";
+  if (node.tagName === "IMG")
+    return node.getAttribute("alt") ?? "";
+  let text = "";
+  for (const child of node.childNodes) {
+    const part = inlineText(child, options);
+    if (part === "")
+      continue;
+    if (child.nodeType === 1 && isBlockElement(child))
+      text += " " + part + " ";
+    else
+      text += part;
+  }
+  return text;
+}
+function serializeBlock(element, out, options) {
+  if (options.skipReasoning && element.matches(REASONING_SELECTOR))
+    return;
+  const tag = element.tagName;
+  if (tag === "SCRIPT" || tag === "STYLE")
+    return;
+  if (tag === "PRE") {
+    if (options.skipCode)
+      return;
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "")
+      out.push(text);
+    return;
+  }
+  if (isHeading(element)) {
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "")
+      out.push("#".repeat(Number(tag[1])) + " " + text);
+    return;
+  }
+  if (tag === "HR") {
+    if (options.range === null || options.range === undefined || options.range.intersectsNode(element)) {
+      out.push("---");
+    }
+    return;
+  }
+  if (tag === "UL" || tag === "OL") {
+    const lines = [];
+    for (const child of element.children) {
+      if (child.tagName !== "LI")
+        continue;
+      if (options.skipReasoning && child.matches(REASONING_SELECTOR))
+        continue;
+      const text = inlineText(child, options).replace(/\s+/g, " ").trim();
+      if (text !== "")
+        lines.push("- " + text);
+    }
+    if (lines.length > 0)
+      out.push(lines.join(`
+`));
+    return;
+  }
+  if (tag === "TABLE") {
+    const lines = [];
+    for (const row of element.querySelectorAll("tr")) {
+      const cells = [];
+      for (const cell of row.children) {
+        if (cell.tagName !== "TD" && cell.tagName !== "TH")
+          continue;
+        const text = inlineText(cell, options).replace(/\s+/g, " ").trim();
+        if (text !== "")
+          cells.push(text);
+      }
+      if (cells.length > 0)
+        lines.push("| " + cells.join(" | ") + " |");
+    }
+    if (lines.length > 0)
+      out.push(lines.join(`
+`));
+    return;
+  }
+  if (tag === "LI") {
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "")
+      out.push("- " + text);
+    return;
+  }
+  if (tag === "BLOCKQUOTE" || hasBlockChild(element)) {
+    serializeChildren(element, out, options);
+    return;
+  }
+  const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+  if (text !== "")
+    out.push(text);
+}
+function hasBlockChild(element) {
+  for (const child of element.children) {
+    if (isBlockElement(child))
+      return true;
+  }
+  return false;
+}
+function serializeChildren(parent, out, options) {
+  let inline = "";
+  const flush = () => {
+    const text = inline.replace(/\s+/g, " ").trim();
+    if (text !== "")
+      out.push(text);
+    inline = "";
+  };
+  for (const child of parent.childNodes) {
+    if (child.nodeType === 3) {
+      inline += textValue(child, options.range);
+      continue;
+    }
+    if (child.nodeType !== 1)
+      continue;
+    if (options.skipReasoning && child.matches(REASONING_SELECTOR))
+      continue;
+    if (child.tagName === "SCRIPT" || child.tagName === "STYLE")
+      continue;
+    if (options.skipCode && child.tagName === "PRE")
+      continue;
+    if (options.range && !options.range.intersectsNode(child))
+      continue;
+    if (isBlockElement(child)) {
+      flush();
+      serializeBlock(child, out, options);
+    } else if (child.tagName === "BR") {
+      inline += " ";
+    } else {
+      inline += inlineText(child, options);
+    }
+  }
+  flush();
+}
+function renderElement(element, options) {
+  if (element === undefined || element === null)
+    return "";
+  const blocks = [];
+  serializeChildren(element, blocks, options);
+  return blocks.join(`
 
 `);
-    parts.push(node.nodeValue ?? "");
-    lastBlock = block;
+}
+function renderedMarkdown(element, skipReasoning) {
+  return renderElement(element, {
+    skipReasoning: skipReasoning === true,
+    skipCode: true,
+    range: null
+  });
+}
+function renderedMarkdownRange(range) {
+  if (range === null || range === undefined || range.collapsed)
+    return "";
+  const root = range.commonAncestorContainer;
+  if (root === null || !root.isConnected)
+    return "";
+  const area = root.nodeType === 3 ? root.parentElement : root;
+  if (area === null)
+    return "";
+  return renderElement(area, {
+    skipReasoning: false,
+    skipCode: false,
+    range
+  });
+}
+function replyMarkdown(root) {
+  if (root === undefined || root === null)
+    return "";
+  const blocks = [];
+  for (const body of root.querySelectorAll(MESSAGE_BODY_SELECTOR)) {
+    if (body.closest(REASONING_SELECTOR) !== null)
+      continue;
+    const text = renderedMarkdown(body, true);
+    if (text !== "")
+      blocks.push(text);
   }
-  return parts.join("");
+  return blocks.join(`
+
+`);
+}
+function thoughtText(disclosure) {
+  if (disclosure === undefined || disclosure === null)
+    return "";
+  const body = disclosure.querySelector(THOUGHT_BODY_SELECTOR);
+  if (body === null)
+    return "";
+  return renderedMarkdown(body, false);
 }
 function thoughtTokens(disclosure) {
   const tokens = [];
@@ -403,7 +868,7 @@ function cubicBezier(x1, y1, x2, y2) {
     return axis(y1, y2, t);
   };
 }
-var easeGlide = cubicBezier(0, 0.5, 0, 1);
+var easeGlide = cubicBezier(0.4, 0, 0.2, 1);
 function clipsContent(style) {
   if (style.display === "inline")
     return false;
@@ -456,17 +921,22 @@ function firstPaintedRect(range) {
     return r.width > 0 && r.height > 0;
   });
 }
-function measureWord(range, styleOf, viewport) {
+function measureBox(range) {
   const rect = firstPaintedRect(range);
   if (rect === undefined)
     return null;
-  const padded = {
+  return {
     left: rect.left - PILL_PAD_X,
     top: rect.top - PILL_PAD_Y,
     width: rect.width + 2 * PILL_PAD_X,
     height: rect.height + 2 * PILL_PAD_Y
   };
-  return cutRect(padded, clipBox(range.startContainer, styleOf, viewport));
+}
+function measureWord(range, styleOf, viewport) {
+  const box = measureBox(range);
+  if (box === null)
+    return null;
+  return cutRect(box, clipBox(range.startContainer, styleOf, viewport));
 }
 
 // src/captions/follow.js
@@ -546,6 +1016,9 @@ function livePillEnv() {
     attach: function(el) {
       document.documentElement.appendChild(el);
     },
+    box: function(range) {
+      return measureBox(range);
+    },
     measure: function(range) {
       return measureWord(range, liveStyle, liveViewport());
     },
@@ -585,12 +1058,16 @@ function createGlidePill(env) {
   let range = null;
   let drawn = null;
   let from = null;
+  let clip = null;
   let frame = 0;
   let elapsed = 0;
   let last = null;
   let offs = [];
   function target() {
-    return range === null ? null : env.measure(range);
+    if (range === null || clip === null)
+      return null;
+    const box = env.box(range);
+    return box === null ? null : cutRect(box, clip);
   }
   function draw(rect) {
     drawn = rect;
@@ -626,7 +1103,7 @@ function createGlidePill(env) {
     const step = last === null ? 0 : Math.min(ts - last, GLIDE_FRAME_CAP_MS);
     last = ts;
     elapsed = Math.min(elapsed + step, GLIDE_MS);
-    draw(cutRect(lerpRect(from, next, easeGlide(elapsed / GLIDE_MS)), env.clip(range)));
+    draw(cutRect(lerpRect(from, next, easeGlide(elapsed / GLIDE_MS)), clip));
     if (elapsed < GLIDE_MS) {
       frame = env.raf(tick);
     } else {
@@ -641,6 +1118,7 @@ function createGlidePill(env) {
     stopLoop();
     last = null;
     elapsed = 0;
+    clip = range === null ? null : env.clip(range);
     const rect = target();
     if (rect === null) {
       from = null;
@@ -662,6 +1140,8 @@ function createGlidePill(env) {
       destroy();
       return;
     }
+    if (range !== null)
+      clip = env.clip(range);
     if (frame !== 0)
       return;
     draw(target());
@@ -673,8 +1153,7 @@ function createGlidePill(env) {
     el.style.zIndex = String(PILL_Z_INDEX);
     el.style.pointerEvents = "none";
     el.style.borderRadius = PILL_RADIUS_PX + "px";
-    el.style.background = "#fff";
-    el.style.mixBlendMode = "difference";
+    el.style.background = PILL_FILL;
     env.attach(el);
     offs = [env.listen("scroll", reposition), env.listen("resize", reposition)];
   }
@@ -689,6 +1168,7 @@ function createGlidePill(env) {
     range = null;
     drawn = null;
     from = null;
+    clip = null;
     last = null;
     elapsed = 0;
   }
@@ -724,26 +1204,219 @@ var hooks = {
 };
 
 // src/transport.js
-function controlPost(path, body, signal) {
-  return fetch(CONTROL_URL + path, {
-    method: "POST",
-    mode: "no-cors",
-    cache: "no-store",
-    headers: { "content-type": "text/plain" },
-    body: JSON.stringify(body),
-    signal
-  }).then(() => true, () => false);
+var RELAY_CHANNEL = 1;
+var RELAY_PING_TIMEOUT_MS = 300;
+var RELAY_REPLY_TIMEOUT_MS = 1500;
+var RELAY_SPEAK_TIMEOUT_MS = 650000;
+var RELAY_RETRY_MS = 5000;
+var stateWindow = null;
+var listeningWindow = null;
+var preferred = null;
+var relaySeq = 0;
+var relayReady = false;
+var relayPingFailedAt = 0;
+var relayPending = new Map;
+function resetIfWindowChanged() {
+  if (stateWindow === window)
+    return;
+  stateWindow = window;
+  listeningWindow = null;
+  preferred = null;
+  relaySeq = 0;
+  relayReady = false;
+  relayPingFailedAt = 0;
+  relayPending = new Map;
 }
-function stopReading(requestId) {
-  return controlPost("/stop", { request_id: requestId });
+function sameWindow(event) {
+  return event.source === window;
 }
-async function probeCopySpeech() {
+function ensureRelayListener() {
+  if (listeningWindow === window || typeof window.addEventListener !== "function")
+    return;
+  listeningWindow = window;
+  window.addEventListener("message", (event) => {
+    if (!sameWindow(event))
+      return;
+    const data = event.data;
+    if (data === null || typeof data !== "object" || data.__copyspeechRelay !== RELAY_CHANNEL || data.type !== "response") {
+      return;
+    }
+    const pending = relayPending.get(data.id);
+    if (pending === undefined)
+      return;
+    relayPending.delete(data.id);
+    pending.settle(data);
+  });
+}
+function relayTargetOrigin() {
+  return window.location && window.location.origin ? window.location.origin : "*";
+}
+function relayPost(message, timeoutMs, signal) {
+  ensureRelayListener();
+  if (typeof window.postMessage !== "function")
+    return Promise.resolve(null);
+  if (signal !== undefined && signal !== null && signal.aborted)
+    return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const id = relaySeq += 1;
+    let done = false;
+    let timer = null;
+    const settle = (value) => {
+      if (done)
+        return;
+      done = true;
+      if (timer !== null)
+        clearTimeout(timer);
+      relayPending.delete(id);
+      if (signal !== undefined && signal !== null)
+        signal.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => settle(null);
+    if (signal !== undefined && signal !== null)
+      signal.addEventListener("abort", onAbort);
+    timer = setTimeout(() => settle(null), timeoutMs);
+    relayPending.set(id, { settle });
+    try {
+      window.postMessage({ __copyspeechRelay: RELAY_CHANNEL, ...message, id }, relayTargetOrigin());
+    } catch {
+      settle(null);
+    }
+  });
+}
+async function ensureRelay() {
+  if (relayReady)
+    return true;
+  if (relayPingFailedAt !== 0 && Date.now() - relayPingFailedAt < RELAY_RETRY_MS)
+    return false;
+  const reply = await relayPost({ type: "ping" }, RELAY_PING_TIMEOUT_MS, undefined);
+  if (reply !== null && reply.ok === true) {
+    relayReady = true;
+    relayPingFailedAt = 0;
+    return true;
+  }
+  relayPingFailedAt = Date.now();
+  return false;
+}
+async function relayControl(method, path, body, signal) {
+  if (!await ensureRelay())
+    return null;
+  const timeout = path === "/speak" ? RELAY_SPEAK_TIMEOUT_MS : RELAY_REPLY_TIMEOUT_MS;
+  const reply = await relayPost({ type: "request", method, path, body }, timeout, signal);
+  if (reply === null && !(signal !== undefined && signal !== null && signal.aborted)) {
+    relayReady = false;
+    relayPingFailedAt = Date.now();
+  }
+  return reply;
+}
+async function directPost(path, body, signal) {
+  try {
+    await fetch(CONTROL_URL + path, {
+      method: "POST",
+      mode: "no-cors",
+      cache: "no-store",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify(body),
+      signal
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function directStatus() {
+  try {
+    const response = await fetch(STATUS_URL, { mode: "cors", cache: "no-store" });
+    return { body: response.ok ? await response.json() : null };
+  } catch {
+    return null;
+  }
+}
+async function directHealth() {
   try {
     await fetch(HEALTH_URL, { mode: "no-cors", cache: "no-store" });
     return true;
   } catch {
     return false;
   }
+}
+function parseStatusBody(reply) {
+  if (reply === null || reply.ok !== true)
+    return null;
+  try {
+    return JSON.parse(reply.body);
+  } catch {
+    return null;
+  }
+}
+function controlPost(path, body, signal) {
+  resetIfWindowChanged();
+  const bodyText = JSON.stringify(body);
+  const attempt = async () => {
+    if (preferred === "relay") {
+      const reply = await relayControl("POST", path, bodyText, signal);
+      if (reply !== null)
+        return reply.ok === true;
+      if (signal !== undefined && signal !== null && signal.aborted)
+        return false;
+      preferred = null;
+    }
+    if (await directPost(path, body, signal))
+      return true;
+    if (signal !== undefined && signal !== null && signal.aborted)
+      return false;
+    const reply = await relayControl("POST", path, bodyText, signal);
+    if (reply === null)
+      return false;
+    if (reply.ok === true)
+      preferred = "relay";
+    return reply.ok === true;
+  };
+  return attempt();
+}
+function controlStatus() {
+  resetIfWindowChanged();
+  const attempt = async () => {
+    if (preferred === "relay") {
+      const reply = await relayControl("GET", "/status", "", undefined);
+      if (reply !== null)
+        return parseStatusBody(reply);
+      preferred = null;
+    }
+    const direct = await directStatus();
+    if (direct !== null)
+      return direct.body;
+    const reply = await relayControl("GET", "/status", "", undefined);
+    if (reply === null)
+      return null;
+    if (reply.ok === true)
+      preferred = "relay";
+    return parseStatusBody(reply);
+  };
+  return attempt().catch(() => null);
+}
+function stopReading(requestId) {
+  return controlPost("/stop", { request_id: requestId });
+}
+function probeCopySpeech() {
+  resetIfWindowChanged();
+  const attempt = async () => {
+    if (preferred === "relay") {
+      const reply = await relayControl("GET", "/health", "", undefined);
+      if (reply !== null)
+        return reply.ok === true;
+      preferred = null;
+    }
+    if (await directHealth())
+      return true;
+    const reply = await relayControl("GET", "/health", "", undefined);
+    if (reply === null)
+      return false;
+    if (reply.ok === true)
+      preferred = "relay";
+    return reply.ok === true;
+  };
+  return attempt().catch(() => false);
 }
 
 // src/playback.js
@@ -930,20 +1603,37 @@ function tryAlign(words, tokens, from) {
   const detail = alignDetail(words, tokens, from);
   return detail.ok ? { tokens, detail } : null;
 }
-function alignTokens(run, words, tokens) {
-  return tryAlign(words, tokens, run.cursor) ?? tryAlign(words, tokens, 0);
+function alignCached(run, words, key, build, from) {
+  let tokens = run.tokenCache.get(key);
+  if (tokens === undefined) {
+    tokens = build();
+    run.tokenCache.set(key, tokens);
+  }
+  let hit = tryAlign(words, tokens, from);
+  if (hit === null && from !== 0)
+    hit = tryAlign(words, tokens, 0);
+  if (hit !== null)
+    return hit;
+  tokens = build();
+  run.tokenCache.set(key, tokens);
+  hit = tryAlign(words, tokens, from);
+  if (hit === null && from !== 0)
+    hit = tryAlign(words, tokens, 0);
+  return hit;
 }
 function alignWords(run, words) {
   const target = run.target;
   if (target.kind === "selection") {
-    return alignTokens(run, words, tokensFromRange(target.range, target.speechNorms));
+    return alignCached(run, words, target.range, () => tokensFromRange(target.range, target.speechNorms), run.cursor);
   }
-  if (target.kind === "thought")
-    return alignTokens(run, words, thoughtTokens(target.root));
-  if (target.kind === "message")
-    return alignTokens(run, words, rootTokens(target.root, true));
+  if (target.kind === "thought") {
+    return alignCached(run, words, target.root, () => thoughtTokens(target.root), run.cursor);
+  }
+  if (target.kind === "message") {
+    return alignCached(run, words, target.root, () => rootTokens(target.root, true), run.cursor);
+  }
   if (run.root !== null && run.root.isConnected) {
-    const pinned = alignTokens(run, words, rootTokens(run.root, true));
+    const pinned = alignCached(run, words, run.root, () => rootTokens(run.root, true), run.cursor);
     if (pinned !== null)
       return pinned;
   }
@@ -951,7 +1641,7 @@ function alignWords(run, words) {
   for (let i = roots.length - 1;i >= 0; i -= 1) {
     if (roots[i] === run.root)
       continue;
-    const hit = tryAlign(words, rootTokens(roots[i], true), 0);
+    const hit = alignCached(run, words, roots[i], () => rootTokens(roots[i], true), 0);
     if (hit !== null) {
       run.root = roots[i];
       return hit;
@@ -996,6 +1686,7 @@ function paintCaption(run, caption, position, fragmentIndex) {
   if (!tokenLive(token)) {
     run.key = null;
     run.map = null;
+    run.tokenCache.clear();
     run.pillToken = null;
     destroyPill();
     clearCaptionPaint();
@@ -1054,6 +1745,7 @@ function guardRun(run, step) {
     }
     run.key = null;
     run.map = null;
+    run.tokenCache.clear();
     run.pillToken = null;
     destroyPill();
     clearCaptionPaint();
@@ -1070,7 +1762,7 @@ function pollCaptions(run) {
     if (run.busy)
       return;
     run.busy = true;
-    fetch(STATUS_URL, { mode: "cors", cache: "no-store" }).then((response) => response.ok ? response.json() : null).catch(() => null).then((body) => {
+    controlStatus().then((body) => {
       run.busy = false;
       guardRun(run, () => onStatus(run, body));
     });
@@ -1094,6 +1786,7 @@ function startRun(ctx, settingsNow, sessionId, target, requestId) {
     words: [],
     tokens: [],
     map: null,
+    tokenCache: new Map,
     cursor: 0,
     root: null,
     warnedKey: null,
@@ -1169,16 +1862,12 @@ function nextRequestId() {
   return "hermes." + Date.now() + "." + requestCounter;
 }
 function postSpeech(text, requestId) {
-  return fetch(SPEAK_URL, {
-    method: "POST",
-    mode: "no-cors",
-    cache: "no-store",
-    headers: { "content-type": "text/plain" },
-    body: JSON.stringify({ text, request_id: requestId, wait: false })
-  }).then(() => {
-    markReachable();
-  }, (error) => {
-    console.warn("[copyspeech-hermes] speak failed", error);
+  return controlPost("/speak", { text, request_id: requestId, wait: false }).then((sent) => {
+    if (sent) {
+      markReachable();
+      return;
+    }
+    console.warn("[copyspeech-hermes] speak failed");
     notifyOffline();
     if (playback.requestId === requestId)
       forgetPlayback();
@@ -1252,16 +1941,29 @@ function dropSkippedMarkup(markdown) {
 function toSpeech(markdown) {
   let text = markdown == null ? "" : String(markdown);
   text = text.replace(/```[\s\S]*?```/g, " ");
-  text = text.replace(/`([^`]*)`/g, "$1");
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/^ {0,3}#{1,6}\s*/gm, "");
+  text = text.replace(/`([^`]*)`/g, (_match, code) => speakCode(code));
+  if (text.includes("](")) {
+    text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  }
   text = text.replace(/^ {0,3}>\s?/gm, "");
+  text = text.replace(/^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm, (_match, title) => {
+    const clean = title.trim();
+    if (clean === "")
+      return "";
+    return /[.!?…:;]["'”’)\]]*$/.test(clean) ? clean : clean + ".";
+  });
+  text = text.replace(/^ {0,3}#{1,6}\s*/gm, "");
   text = text.replace(/^ {0,3}(?:[-*+]|\d+[.)])\s+/gm, "");
   text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
   text = text.replace(/\*([^*\n]+)\*/g, "$1");
+  text = text.replace(/(^|[^\p{L}\p{N}_])_([^_\n]+)_(?=[^\p{L}\p{N}_]|$)/gu, "$1$2");
   text = text.replace(/<\/?[a-zA-Z][^>]*>/g, " ");
+  if (/(?:^|\s)--?[A-Za-z]|[\/\\_=:@#~*?+%$&|!<>]|\.[A-Za-z0-9]/.test(text)) {
+    text = speakDeveloperText(text);
+  }
   text = text.replace(/\|/g, " ");
+  text = text.replace(/[ \t]+/g, " ");
   text = text.replace(/[ \t]+\n/g, `
 `);
   text = text.replace(/\n{3,}/g, `
@@ -1539,23 +2241,6 @@ function showMessageTooltip(button) {
   }, 200);
 }
 var buttonsObserver = null;
-function spokenTextFromRoot(root) {
-  const parts = [];
-  for (const body of root.querySelectorAll(MESSAGE_BODY_SELECTOR)) {
-    if (body.closest(REASONING_SELECTOR) !== null)
-      continue;
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode();node !== null; node = walker.nextNode()) {
-      if (node.parentElement !== null && node.parentElement.closest("pre") !== null)
-        continue;
-      parts.push(node.nodeValue ?? "");
-    }
-    parts.push(`
-
-`);
-  }
-  return toSpeech(parts.join(""));
-}
 function attachTooltip(button) {
   button.addEventListener("pointerenter", () => showMessageTooltip(button));
   button.addEventListener("pointerleave", () => {
@@ -1598,7 +2283,7 @@ function makeMessageButton(root) {
     }
     if (hooks.beginRead === null)
       return;
-    const speech = spokenTextFromRoot(root);
+    const speech = replyMarkdown(root);
     if (speech === "") {
       host3.notify({ kind: "warning", message: "Nothing to read aloud in this reply" });
       return;
@@ -1869,7 +2554,7 @@ function readSelectedRange() {
   dismissSelectionPill();
   if (range === null || !range.startContainer.isConnected)
     return;
-  const speech = toSpeech(range.toString());
+  const speech = toSpeech(renderedMarkdownRange(range));
   const selection = window.getSelection();
   if (selection !== null)
     selection.removeAllRanges();
@@ -1914,7 +2599,7 @@ function onCopy() {
     return;
   if (!selectionInsideReply(range))
     return;
-  const speech = toSpeech(text);
+  const speech = toSpeech(renderedMarkdownRange(range));
   if (speech === "")
     return;
   dismissSelectionPill();

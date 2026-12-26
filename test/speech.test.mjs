@@ -118,6 +118,66 @@ test("toSpeech keeps link labels and drops URLs", () => {
   assert.equal(toSpeech("See [the docs](https://example.com)."), "See the docs.");
 });
 
+test("toSpeech spells out inline code paths and flags", () => {
+  assert.equal(
+    toSpeech("Run `bun test/captions.mjs` now."),
+    "Run bun test slash captions dot mjs now."
+  );
+  assert.equal(
+    toSpeech("Use `a && b || c` and `foo(bar)[0]`."),
+    "Use a and and b pipe pipe c and foo open paren bar close paren open bracket 0 close bracket."
+  );
+});
+
+test("toSpeech spells out prose paths, flags, and identifiers", () => {
+  assert.equal(
+    toSpeech("Run bun test/captions.mjs --verbose in src/captions/words.js."),
+    "Run bun test slash captions dot mjs dash dash verbose in src slash captions slash words dot js."
+  );
+  assert.equal(
+    toSpeech("Use --flag=value, -v, foo_bar, Node.js, and 3.14."),
+    "Use dash dash flag equals value, dash v, foo underscore bar, Node dot js, and 3 dot 14."
+  );
+});
+
+test("toSpeech leaves ordinary prose punctuation and URLs alone", () => {
+  assert.equal(
+    toSpeech("Hello, world. A - B and/or yes/no e.g. U.S. well-known."),
+    "Hello, world. A - B and/or yes/no e.g. U.S. well-known."
+  );
+  assert.equal(
+    toSpeech("See [the docs](https://example.com) and https://example.com/a/b."),
+    "See the docs and https://example.com/a/b."
+  );
+  assert.equal(
+    toSpeech("Current: “one” / “two” / button “three”."),
+    "Current: “one” / “two” / button “three”."
+  );
+});
+
+test("toSpeech adds a sentence break after headings", () => {
+  assert.equal(toSpeech("## Answer\n\nIntro line."), "Answer.\n\nIntro line.");
+  assert.equal(toSpeech("## Answer ##\n\nIntro."), "Answer.\n\nIntro.");
+  assert.equal(toSpeech("## Run `bun test/captions.mjs`\n\nIntro."), "Run bun test slash captions dot mjs.\n\nIntro.");
+  assert.equal(toSpeech("> ## Quoted heading\n\nText."), "Quoted heading.\n\nText.");
+});
+
+test("toSpeech keeps existing heading punctuation and hashtags", () => {
+  assert.equal(toSpeech("## What?\n\nIntro."), "What?\n\nIntro.");
+  assert.equal(toSpeech("## “What?”\n\nIntro."), "“What?”\n\nIntro.");
+  assert.equal(toSpeech("## Steps:\n\nIntro."), "Steps:\n\nIntro.");
+  assert.equal(toSpeech("## Setup (macOS)\n\nIntro."), "Setup (macOS).\n\nIntro.");
+  assert.equal(toSpeech("## C#\n\nIntro."), "C hash.\n\nIntro.");
+  assert.equal(toSpeech("#tag here"), "tag here");
+});
+
+test("prepareSpeech with skip on drops headings without adding a heading period", () => {
+  assert.equal(
+    prepareSpeech("## Answer\n\nIntro line.", { excerpt: false, skipMarkdownSections: true }),
+    "Intro line."
+  );
+});
+
 test("normalizeSettings applies the documented defaults", () => {
   assert.deepEqual(normalizeSettings(undefined), {
     autoRead: false,

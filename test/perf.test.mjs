@@ -1,6 +1,15 @@
 import { JSDOM } from "jsdom";
 import assert from "node:assert/strict";
-import { plugin, test } from "./harness.mjs";
+import {
+  REPLY_RECT,
+  bodyAt,
+  captionOf,
+  freshWorld,
+  plugin,
+  stopCaptions,
+  test,
+  wordEntries
+} from "./harness.mjs";
 
 // Regression proof for the renderer overhead fix: streaming mutations must not
 // trigger a document-wide scan or an animation-frame scan per mutation. Only
@@ -198,3 +207,43 @@ function countingQuerySelectorAll(document) {
   wrapper.count = 0;
   return wrapper;
 }
+
+test("a multi-fragment caption run walks the reply text once", async () => {
+  const world = freshWorld();
+  const reply = world.addReply(REPLY_RECT, "Hello there friend");
+  let walks = 0;
+  const original = globalThis.document.createTreeWalker;
+  globalThis.document.createTreeWalker = (...args) => {
+    walks += 1;
+    return original(...args);
+  };
+  try {
+    world.startRun();
+    await world.tick(bodyAt(100));
+    const afterFirst = walks;
+    assert.ok(afterFirst >= 1, "the first fragment tokenizes the reply");
+
+    const secondText = "Hello there friend again";
+    const secondWords = wordEntries(secondText, [
+      [0, 5, 0, 400],
+      [6, 11, 450, 900],
+      [12, 18, 950, 1400],
+      [19, 24, 1450, 1900]
+    ]);
+    await world.tick({
+      active: true,
+      position_ms: 100,
+      fragment_index: 1,
+      captions: captionOf(secondText, secondWords)
+    });
+    assert.equal(walks, afterFirst, "the next fragment reuses cached reply tokens");
+    assert.equal(
+      world.highlights.get("copyspeech-word")?.range.startContainer,
+      reply.texts[0],
+      "the next fragment still paints"
+    );
+  } finally {
+    stopCaptions();
+    globalThis.document.createTreeWalker = original;
+  }
+});

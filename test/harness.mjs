@@ -158,6 +158,7 @@ export function pillHarness(reduced = false) {
   let nextId = 1;
   let frames = [];
   let motion = reduced;
+  let clips = 0;
   const attached = new Set();
   const listeners = new Set();
   const env = {
@@ -173,10 +174,14 @@ export function pillHarness(reduced = false) {
     attach(el) {
       attached.add(el);
     },
+    box(range) {
+      return range.rect === null ? null : { ...range.rect };
+    },
     measure(range) {
       return range.rect === null ? null : { ...range.rect };
     },
     clip() {
+      clips += 1;
       return UNBOUNDED;
     },
     reduced() {
@@ -203,6 +208,7 @@ export function pillHarness(reduced = false) {
     env,
     attached,
     listeners,
+    clipCalls: () => clips,
     pending: () => frames.length,
     step(ts) {
       const due = frames;

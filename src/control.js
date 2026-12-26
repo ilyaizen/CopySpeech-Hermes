@@ -1,7 +1,7 @@
 import { host } from "@hermes/plugin-sdk";
-import { SPEAK_URL } from "./constants.js";
 import { forgetPlayback } from "./playback.js";
 import { playback } from "./state.js";
+import { controlPost } from "./transport.js";
 
 // Speech requests from auto-read and the offline notice. Every /speak in this
 // plugin goes through here or through beginReading in index.js.
@@ -29,20 +29,13 @@ export function nextRequestId() {
 // not wait for playback. A failure also clears the playback record, so the bar
 // never hangs on a dead request.
 export function postSpeech(text, requestId) {
-  return fetch(SPEAK_URL, {
-    method: "POST",
-    mode: "no-cors",
-    cache: "no-store",
-    headers: { "content-type": "text/plain" },
-    body: JSON.stringify({ text, request_id: requestId, wait: false })
-  }).then(
-    () => {
+  return controlPost("/speak", { text, request_id: requestId, wait: false }).then((sent) => {
+    if (sent) {
       markReachable();
-    },
-    (error) => {
-      console.warn("[copyspeech-hermes] speak failed", error);
-      notifyOffline();
-      if (playback.requestId === requestId) forgetPlayback();
+      return;
     }
-  );
+    console.warn("[copyspeech-hermes] speak failed");
+    notifyOffline();
+    if (playback.requestId === requestId) forgetPlayback();
+  });
 }

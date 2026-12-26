@@ -1,5 +1,5 @@
 import { host } from "@hermes/plugin-sdk";
-import { normalizeWord, wordTokens } from "./words.js";
+import { wordTokens } from "./words.js";
 import {
   MESSAGE_BODY_SELECTOR,
   MESSAGE_ROOT_SELECTOR,
@@ -15,18 +15,6 @@ import {
 // A word that a syntax highlighter split across text nodes has its own
 // `endNode`. `text` holds the word as the node held it, or null for a merged
 // token, which has no single slice to check.
-
-const SELECTION_WORD = /\S+/gu;
-const SELECTION_WORD_CHAR = /[\p{L}\p{N}]/u;
-
-// The first and last letter or digit of a whitespace-free run.
-function wordSpan(raw) {
-  let start = 0;
-  let end = raw.length;
-  while (start < end && !SELECTION_WORD_CHAR.test(raw[start])) start += 1;
-  while (end > start && !SELECTION_WORD_CHAR.test(raw[end - 1])) end -= 1;
-  return { start: start, end: end };
-}
 
 // The words inside one cloned selection range, in document order. Code tokens
 // carry a flag, because syntax highlighters split one word across text nodes.
@@ -46,18 +34,14 @@ export function tokensFromRange(range, speechNorms) {
     if (last <= first) continue;
     const inCode = node.parentElement !== null && node.parentElement.closest("code, pre") !== null;
     const slice = text.slice(first, last);
-    for (const match of slice.matchAll(SELECTION_WORD)) {
-      const norm = normalizeWord(match[0]);
-      if (norm === "") continue;
-      const span = wordSpan(match[0]);
-      const base = first + match.index;
+    for (const token of wordTokens(slice)) {
       tokens.push({
         node: node,
-        start: base + span.start,
+        start: first + token.start,
         endNode: node,
-        end: base + span.end,
-        text: match[0].slice(span.start, span.end),
-        norm: norm,
+        end: first + token.end,
+        text: token.text,
+        norm: token.norm,
         code: inCode
       });
     }
@@ -174,20 +158,229 @@ export function thoughtTextNodes(disclosure) {
   return nodes;
 }
 
-const THOUGHT_BLOCK_SELECTOR = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+const BLOCK_TAGS = new Set([
+  "P",
+  "DIV",
+  "SECTION",
+  "ARTICLE",
+  "MAIN",
+  "HEADER",
+  "FOOTER",
+  "ASIDE",
+  "NAV",
+  "UL",
+  "OL",
+  "LI",
+  "TABLE",
+  "THEAD",
+  "TBODY",
+  "TFOOT",
+  "TR",
+  "TD",
+  "TH",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "BLOCKQUOTE",
+  "PRE",
+  "HR",
+  "FIGURE",
+  "FIGCAPTION",
+  "DL",
+  "DT",
+  "DD",
+  "DETAILS",
+  "SUMMARY"
+]);
+
+function isBlockElement(element) {
+  return BLOCK_TAGS.has(element.tagName);
+}
+
+function isHeading(element) {
+  return /^H[1-6]$/.test(element.tagName);
+}
+
+function textValue(node, range) {
+  const value = node.nodeValue ?? "";
+  if (range === null || range === undefined) return value;
+  if (!range.intersectsNode(node)) return "";
+  const start = node === range.startContainer ? range.startOffset : 0;
+  const end = node === range.endContainer ? range.endOffset : value.length;
+  return end > start ? value.slice(start, end) : "";
+}
+
+// Text of an element or text node for one block, skipping code blocks and,
+// for replies, reasoning. Block children get spaces around them so nested
+// blocks never merge their words.
+function inlineText(node, options) {
+  if (node.nodeType === 3) return textValue(node, options.range);
+  if (node.nodeType !== 1) return "";
+  if (options.skipReasoning && node.matches(REASONING_SELECTOR)) return "";
+  if (node.tagName === "SCRIPT" || node.tagName === "STYLE") return "";
+  if (options.skipCode && node.tagName === "PRE") return "";
+  if (node.tagName === "BR") return " ";
+  if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+  let text = "";
+  for (const child of node.childNodes) {
+    const part = inlineText(child, options);
+    if (part === "") continue;
+    if (child.nodeType === 1 && isBlockElement(child)) text += " " + part + " ";
+    else text += part;
+  }
+  return text;
+}
+
+function serializeBlock(element, out, options) {
+  if (options.skipReasoning && element.matches(REASONING_SELECTOR)) return;
+  const tag = element.tagName;
+  if (tag === "SCRIPT" || tag === "STYLE") return;
+  if (tag === "PRE") {
+    if (options.skipCode) return;
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "") out.push(text);
+    return;
+  }
+  if (isHeading(element)) {
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "") out.push("#".repeat(Number(tag[1])) + " " + text);
+    return;
+  }
+  if (tag === "HR") {
+    if (options.range === null || options.range === undefined || options.range.intersectsNode(element)) {
+      out.push("---");
+    }
+    return;
+  }
+  if (tag === "UL" || tag === "OL") {
+    const lines = [];
+    for (const child of element.children) {
+      if (child.tagName !== "LI") continue;
+      if (options.skipReasoning && child.matches(REASONING_SELECTOR)) continue;
+      const text = inlineText(child, options).replace(/\s+/g, " ").trim();
+      if (text !== "") lines.push("- " + text);
+    }
+    if (lines.length > 0) out.push(lines.join("\n"));
+    return;
+  }
+  if (tag === "TABLE") {
+    const lines = [];
+    for (const row of element.querySelectorAll("tr")) {
+      const cells = [];
+      for (const cell of row.children) {
+        if (cell.tagName !== "TD" && cell.tagName !== "TH") continue;
+        const text = inlineText(cell, options).replace(/\s+/g, " ").trim();
+        if (text !== "") cells.push(text);
+      }
+      if (cells.length > 0) lines.push("| " + cells.join(" | ") + " |");
+    }
+    if (lines.length > 0) out.push(lines.join("\n"));
+    return;
+  }
+  if (tag === "LI") {
+    const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+    if (text !== "") out.push("- " + text);
+    return;
+  }
+  if (tag === "BLOCKQUOTE" || hasBlockChild(element)) {
+    serializeChildren(element, out, options);
+    return;
+  }
+  const text = inlineText(element, options).replace(/\s+/g, " ").trim();
+  if (text !== "") out.push(text);
+}
+
+function hasBlockChild(element) {
+  for (const child of element.children) {
+    if (isBlockElement(child)) return true;
+  }
+  return false;
+}
+
+function serializeChildren(parent, out, options) {
+  let inline = "";
+  const flush = () => {
+    const text = inline.replace(/\s+/g, " ").trim();
+    if (text !== "") out.push(text);
+    inline = "";
+  };
+  for (const child of parent.childNodes) {
+    if (child.nodeType === 3) {
+      inline += textValue(child, options.range);
+      continue;
+    }
+    if (child.nodeType !== 1) continue;
+    if (options.skipReasoning && child.matches(REASONING_SELECTOR)) continue;
+    if (child.tagName === "SCRIPT" || child.tagName === "STYLE") continue;
+    if (options.skipCode && child.tagName === "PRE") continue;
+    if (options.range && !options.range.intersectsNode(child)) continue;
+    if (isBlockElement(child)) {
+      flush();
+      serializeBlock(child, out, options);
+    } else if (child.tagName === "BR") {
+      inline += " ";
+    } else {
+      inline += inlineText(child, options);
+    }
+  }
+  flush();
+}
+
+function renderElement(element, options) {
+  if (element === undefined || element === null) return "";
+  const blocks = [];
+  serializeChildren(element, blocks, options);
+  return blocks.join("\n\n");
+}
+
+// Rendered Markdown text of one element, with headings, list items, table
+// rows, and rules written back as Markdown so speech preparation can skip
+// them and add sentence breaks. Blocks are separated by blank lines.
+export function renderedMarkdown(element, skipReasoning) {
+  return renderElement(element, {
+    skipReasoning: skipReasoning === true,
+    skipCode: true,
+    range: null
+  });
+}
+
+// Rendered Markdown text of a selection range, keeping code blocks the user
+// selected. Block boundaries and heading markers survive, so a selection that
+// spans a heading and a paragraph reads with a pause between them.
+export function renderedMarkdownRange(range) {
+  if (range === null || range === undefined || range.collapsed) return "";
+  const root = range.commonAncestorContainer;
+  if (root === null || !root.isConnected) return "";
+  const area = root.nodeType === 3 ? root.parentElement : root;
+  if (area === null) return "";
+  return renderElement(area, {
+    skipReasoning: false,
+    skipCode: false,
+    range: range
+  });
+}
+
+// The rendered reply's Markdown-like text, minus reasoning and code blocks.
+export function replyMarkdown(root) {
+  if (root === undefined || root === null) return "";
+  const blocks = [];
+  for (const body of root.querySelectorAll(MESSAGE_BODY_SELECTOR)) {
+    if (body.closest(REASONING_SELECTOR) !== null) continue;
+    const text = renderedMarkdown(body, true);
+    if (text !== "") blocks.push(text);
+  }
+  return blocks.join("\n\n");
+}
 
 // A thought's raw text, separated at block boundaries, or "" while closed.
 export function thoughtText(disclosure) {
-  const parts = [];
-  let lastBlock = null;
-  for (const node of thoughtTextNodes(disclosure)) {
-    const block =
-      node.parentElement === null ? null : node.parentElement.closest(THOUGHT_BLOCK_SELECTOR);
-    if (parts.length > 0 && block !== lastBlock) parts.push("\n\n");
-    parts.push(node.nodeValue ?? "");
-    lastBlock = block;
-  }
-  return parts.join("");
+  if (disclosure === undefined || disclosure === null) return "";
+  const body = disclosure.querySelector(THOUGHT_BODY_SELECTOR);
+  if (body === null) return "";
+  return renderedMarkdown(body, false);
 }
 
 // Word tokens of a thought body. Unlike rootTokens, reasoning is the target, so

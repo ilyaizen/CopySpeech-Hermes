@@ -16,11 +16,11 @@ import {
   CAPTION_SILENCE_MS,
   FOLLOW_KEYS,
   FOLLOW_PAUSE_MS,
-  PAUSE_RECONCILE_MS,
-  STATUS_URL
+  PAUSE_RECONCILE_MS
 } from "../constants.js";
 import { forgetPlayback, setPlaybackPaused } from "../playback.js";
 import { playback } from "../state.js";
+import { controlStatus } from "../transport.js";
 
 // Caption runs. One status poll paints the spoken word inside a reply, moves the
 // glide pill, and follows the word with scroll. A run belongs to one reading.
@@ -165,30 +165,59 @@ function tryAlign(words, tokens, from) {
   return detail.ok ? { tokens: tokens, detail: detail } : null;
 }
 
-// Align from the run's cursor, then from the start of the tokens. A fragment can
-// start before the cursor when a reading restarts its text.
-function alignTokens(run, words, tokens) {
-  return tryAlign(words, tokens, run.cursor) ?? tryAlign(words, tokens, 0);
-}
-
 // The tokens that carry these words, or null when no reply carries them yet.
 // A message or selection read has one fixed target. An auto read keeps the reply
 // it pinned, and pins a new one only when the pinned reply no longer aligns.
+// Tokens are cached per target so a long reading does not walk the reply DOM
+// again for every fragment. A failed alignment rebuilds once, because the reply
+// may have re-rendered; a stale painted token clears the cache.
+function alignCached(run, words, key, build, from) {
+  let tokens = run.tokenCache.get(key);
+  if (tokens === undefined) {
+    tokens = build();
+    run.tokenCache.set(key, tokens);
+  }
+  let hit = tryAlign(words, tokens, from);
+  if (hit === null && from !== 0) hit = tryAlign(words, tokens, 0);
+  if (hit !== null) return hit;
+  tokens = build();
+  run.tokenCache.set(key, tokens);
+  hit = tryAlign(words, tokens, from);
+  if (hit === null && from !== 0) hit = tryAlign(words, tokens, 0);
+  return hit;
+}
+
 function alignWords(run, words) {
   const target = run.target;
   if (target.kind === "selection") {
-    return alignTokens(run, words, tokensFromRange(target.range, target.speechNorms));
+    return alignCached(
+      run,
+      words,
+      target.range,
+      () => tokensFromRange(target.range, target.speechNorms),
+      run.cursor
+    );
   }
-  if (target.kind === "thought") return alignTokens(run, words, thoughtTokens(target.root));
-  if (target.kind === "message") return alignTokens(run, words, rootTokens(target.root, true));
+  if (target.kind === "thought") {
+    return alignCached(run, words, target.root, () => thoughtTokens(target.root), run.cursor);
+  }
+  if (target.kind === "message") {
+    return alignCached(run, words, target.root, () => rootTokens(target.root, true), run.cursor);
+  }
   if (run.root !== null && run.root.isConnected) {
-    const pinned = alignTokens(run, words, rootTokens(run.root, true));
+    const pinned = alignCached(
+      run,
+      words,
+      run.root,
+      () => rootTokens(run.root, true),
+      run.cursor
+    );
     if (pinned !== null) return pinned;
   }
   const roots = recentReplyRoots(AUTO_CANDIDATES);
   for (let i = roots.length - 1; i >= 0; i -= 1) {
     if (roots[i] === run.root) continue;
-    const hit = tryAlign(words, rootTokens(roots[i], true), 0);
+    const hit = alignCached(run, words, roots[i], () => rootTokens(roots[i], true), 0);
     if (hit !== null) {
       run.root = roots[i];
       return hit;
@@ -238,6 +267,7 @@ function paintCaption(run, caption, position, fragmentIndex) {
     // The reply's text changed under the run. Drop the alignment and its paint, then align on the next poll.
     run.key = null;
     run.map = null;
+    run.tokenCache.clear();
     run.pillToken = null;
     destroyPill();
     clearCaptionPaint();
@@ -313,6 +343,7 @@ function guardRun(run, step) {
     }
     run.key = null;
     run.map = null;
+    run.tokenCache.clear();
     run.pillToken = null;
     destroyPill();
     clearCaptionPaint();
@@ -329,13 +360,10 @@ function pollCaptions(run) {
     }
     if (run.busy) return;
     run.busy = true;
-    void fetch(STATUS_URL, { mode: "cors", cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null)
-      .then((body) => {
-        run.busy = false;
-        guardRun(run, () => onStatus(run, body));
-      });
+    void controlStatus().then((body) => {
+      run.busy = false;
+      guardRun(run, () => onStatus(run, body));
+    });
   });
 }
 
@@ -365,6 +393,7 @@ export function startRun(ctx, settingsNow, sessionId, target, requestId) {
     words: [],
     tokens: [],
     map: null,
+    tokenCache: new Map(),
     cursor: 0,
     root: null,
     warnedKey: null,

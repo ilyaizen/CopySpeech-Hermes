@@ -1,6 +1,6 @@
 import { liveStyle } from "./dom.js";
-import { clipBox, cutRect, easeGlide, lerpRect, measureWord } from "./geometry.js";
-import { GLIDE_FRAME_CAP_MS, GLIDE_MS, PILL_RADIUS_PX, PILL_Z_INDEX } from "../constants.js";
+import { clipBox, cutRect, easeGlide, lerpRect, measureBox, measureWord } from "./geometry.js";
+import { GLIDE_FRAME_CAP_MS, GLIDE_MS, PILL_FILL, PILL_RADIUS_PX, PILL_Z_INDEX } from "../constants.js";
 
 // The one glide pill on the page. Created on first use, destroyed with the run.
 let pill = null;
@@ -19,6 +19,9 @@ export function livePillEnv() {
     },
     attach: function (el) {
       document.documentElement.appendChild(el);
+    },
+    box: function (range) {
+      return measureBox(range);
     },
     measure: function (range) {
       return measureWord(range, liveStyle, liveViewport());
@@ -56,21 +59,25 @@ export function destroyPill() {
 }
 
 // The glide pill: one fixed div over the spoken word, moved by one rAF loop.
-// The loop runs only while the pill moves. It re-reads the word's rect on every frame,
-// so scroll and layout changes during a glide land on the word.
-// `env` supplies the browser hooks: make, attach, measure, reduced, raf, cancelRaf, listen.
+// The loop runs only while the pill moves. It re-reads the word's box on every frame,
+// so scroll and layout changes during a glide land on the word, and reuses the
+// clipping box found at the move or the last scroll.
+// `env` supplies the browser hooks: make, attach, box, clip, reduced, raf, cancelRaf, listen.
 export function createGlidePill(env) {
   let el = null;
   let range = null;
   let drawn = null;
   let from = null;
+  let clip = null;
   let frame = 0;
   let elapsed = 0;
   let last = null;
   let offs = [];
 
   function target() {
-    return range === null ? null : env.measure(range);
+    if (range === null || clip === null) return null;
+    const box = env.box(range);
+    return box === null ? null : cutRect(box, clip);
   }
 
   function draw(rect) {
@@ -109,7 +116,7 @@ export function createGlidePill(env) {
     last = ts;
     elapsed = Math.min(elapsed + step, GLIDE_MS);
     // Bound each intermediate frame to the target's clip. Start and target can sit in different clips.
-    draw(cutRect(lerpRect(from, next, easeGlide(elapsed / GLIDE_MS)), env.clip(range)));
+    draw(cutRect(lerpRect(from, next, easeGlide(elapsed / GLIDE_MS)), clip));
     if (elapsed < GLIDE_MS) {
       frame = env.raf(tick);
     } else {
@@ -126,6 +133,7 @@ export function createGlidePill(env) {
     stopLoop();
     last = null;
     elapsed = 0;
+    clip = range === null ? null : env.clip(range);
     const rect = target();
     if (rect === null) {
       from = null;
@@ -141,13 +149,14 @@ export function createGlidePill(env) {
     frame = env.raf(tick);
   }
 
-  // Re-place the pill on the word. A running glide already reads the live rect each frame.
+  // Re-place the pill on the word. A running glide already reads the live box each frame.
   function reposition() {
     if (el === null) return;
     if (range !== null && !range.startContainer.isConnected) {
       destroy();
       return;
     }
+    if (range !== null) clip = env.clip(range);
     if (frame !== 0) return;
     draw(target());
   }
@@ -159,8 +168,9 @@ export function createGlidePill(env) {
     el.style.zIndex = String(PILL_Z_INDEX);
     el.style.pointerEvents = "none";
     el.style.borderRadius = PILL_RADIUS_PX + "px";
-    el.style.background = "#fff";
-    el.style.mixBlendMode = "difference";
+    /* A translucent accent shade keeps the word readable on light and dark
+       pages without a blend mode or a full-page backdrop group. */
+    el.style.background = PILL_FILL;
     env.attach(el);
     offs = [env.listen("scroll", reposition), env.listen("resize", reposition)];
   }
@@ -174,6 +184,7 @@ export function createGlidePill(env) {
     range = null;
     drawn = null;
     from = null;
+    clip = null;
     last = null;
     elapsed = 0;
   }

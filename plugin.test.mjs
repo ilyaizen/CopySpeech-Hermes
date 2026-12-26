@@ -14,6 +14,7 @@ import "./test/stop-and-focus.test.mjs";
 import "./test/thoughts.test.mjs";
 import "./test/perf.test.mjs";
 import "./test/double-copy.test.mjs";
+import "./test/transport.test.mjs";
 
 let passed = 0;
 for (const { name, fn } of cases) {

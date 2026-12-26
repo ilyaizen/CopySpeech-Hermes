@@ -2,7 +2,6 @@ export const ID = "copyspeech-hermes";
 // ctx.storage keys live under hermes.plugin.<id>. (localStorage), so this is the key for "settings".
 export const SETTINGS_KEY = "hermes.plugin." + ID + ".settings";
 export const CONTROL_URL = "http://127.0.0.1:43117";
-export const SPEAK_URL = CONTROL_URL + "/speak";
 export const HEALTH_URL = CONTROL_URL + "/health";
 export const STATUS_URL = CONTROL_URL + "/status";
 export const BUILT_IN_KEY = "hermes.desktop.autoSpeakReplies";
@@ -51,6 +50,7 @@ export const GLIDE_FRAME_CAP_MS = 40;
 export const PILL_PAD_X = 4;
 export const PILL_PAD_Y = 2;
 export const PILL_RADIUS_PX = 4;
+export const PILL_FILL = "rgba(255, 208, 0, 0.35)";
 export const PILL_Z_INDEX = 2147483646;
 // Any overflow other than `visible` clips a box's content.
 export const CLIP_OVERFLOW = ["auto", "scroll", "hidden", "clip"];

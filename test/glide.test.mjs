@@ -16,7 +16,7 @@ import {
   wordAt
 } from "./harness.mjs";
 
-test("glide pill: first word lands on its rect with no CSS transition", () => {
+test("glide pill: first word lands on its rect with no blend mode", () => {
   const h = pillHarness();
   const pill = createGlidePill(h.env);
   pill.move(wordAt(10, 20, 40, 16));
@@ -25,7 +25,8 @@ test("glide pill: first word lands on its rect with no CSS transition", () => {
   assert.equal(style.top, "20px");
   assert.equal(style.width, "40px");
   assert.equal(style.height, "16px");
-  assert.equal(style.mixBlendMode, "difference");
+  assert.equal(style.background, "rgba(255, 208, 0, 0.35)");
+  assert.equal(style.mixBlendMode, undefined);
   assert.equal(style.transition, undefined);
   assert.equal(h.pending(), 0);
   assert.equal(h.attached.size, 1);
@@ -36,6 +37,7 @@ test("glide pill: a moved word glides over several frames and lands exactly", ()
   const pill = createGlidePill(h.env);
   pill.move(wordAt(0, 0, 50, 20));
   pill.move(wordAt(100, 0, 60, 20));
+  const clipsBefore = h.clipCalls();
   const lefts = [];
   let at = 1000;
   while (h.pending() > 0) {
@@ -52,6 +54,7 @@ test("glide pill: a moved word glides over several frames and lands exactly", ()
   assert.equal(lefts[lefts.length - 1], 100);
   assert.equal(pill.element().style.width, "60px");
   assert.equal(pill.moving(), false);
+  assert.equal(h.clipCalls(), clipsBefore, "the glide reuses its clipping box every frame");
 });
 
 test("glide pill: a new word mid-glide starts from the drawn place", () => {

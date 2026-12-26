@@ -1,4 +1,5 @@
 import { MAX_CLAIMS } from "./constants.js";
+import { speakCode, speakDeveloperText } from "./developer.js";
 import { clampCount } from "./settings.js";
 
 // Drop whole Markdown lines that speech reads badly: headings, bullet and
@@ -12,20 +13,35 @@ export function dropSkippedMarkup(markdown) {
     .join("\n");
 }
 
-// Turn rendered Markdown into plain text for a speech engine.
+// Turn rendered Markdown into plain text for a speech engine. Headings get a
+// sentence break because they have no trailing period, and developer tokens
+// (paths, flags, identifiers) are spelled out so the TTS normalizer does not
+// swallow or misread them.
 export function toSpeech(markdown) {
   let text = markdown == null ? "" : String(markdown);
   text = text.replace(/```[\s\S]*?```/g, " ");
-  text = text.replace(/`([^`]*)`/g, "$1");
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  text = text.replace(/^ {0,3}#{1,6}\s*/gm, "");
+  text = text.replace(/`([^`]*)`/g, (_match, code) => speakCode(code));
+  if (text.includes("](")) {
+    text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  }
   text = text.replace(/^ {0,3}>\s?/gm, "");
+  text = text.replace(/^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/gm, (_match, title) => {
+    const clean = title.trim();
+    if (clean === "") return "";
+    return /[.!?…:;]["'”’)\]]*$/.test(clean) ? clean : clean + ".";
+  });
+  text = text.replace(/^ {0,3}#{1,6}\s*/gm, "");
   text = text.replace(/^ {0,3}(?:[-*+]|\d+[.)])\s+/gm, "");
   text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
   text = text.replace(/\*([^*\n]+)\*/g, "$1");
+  text = text.replace(/(^|[^\p{L}\p{N}_])_([^_\n]+)_(?=[^\p{L}\p{N}_]|$)/gu, "$1$2");
   text = text.replace(/<\/?[a-zA-Z][^>]*>/g, " ");
+  if (/(?:^|\s)--?[A-Za-z]|[\/\\_=:@#~*?+%$&|!<>]|\.[A-Za-z0-9]/.test(text)) {
+    text = speakDeveloperText(text);
+  }
   text = text.replace(/\|/g, " ");
+  text = text.replace(/[ \t]+/g, " ");
   text = text.replace(/[ \t]+\n/g, "\n");
   text = text.replace(/\n{3,}/g, "\n\n");
   return text.trim();
